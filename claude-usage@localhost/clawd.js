@@ -40,8 +40,13 @@ export function usageArgs(limits, lastOkS, error, nowS) {
     ];
 }
 
-export function shouldFetchOnRequest(lastQueryMs, nowMs) {
-    return nowMs - lastQueryMs >= REFRESH_GAP_MS;
+/**
+ * Whether a refresh request from Clawd should fetch now: the last fetch is at
+ * least 60 s old and no rate-limit back-off is running (retryAtMs: when the
+ * back-off ends, 0 when there is none).
+ */
+export function shouldFetchOnRequest(lastQueryMs, nowMs, retryAtMs = 0) {
+    return nowMs - lastQueryMs >= REFRESH_GAP_MS && nowMs >= retryAtMs;
 }
 
 /** Top-bar dot: 'connected' | 'away' | null (no helper, or nothing paired). */

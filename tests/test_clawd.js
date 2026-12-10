@@ -105,6 +105,10 @@ const st = extra => ({...base, ...extra});
 {
     equal(shouldFetchOnRequest(0, 59999), false, 'under 60 s');
     equal(shouldFetchOnRequest(0, 60000), true, 'at 60 s');
+    equal(shouldFetchOnRequest(0, 120000, 300000), false, 'tap during 429 back-off: no fetch');
+    equal(shouldFetchOnRequest(0, 300000, 300000), true, 'tap once back-off is over');
+    equal(shouldFetchOnRequest(250000, 300000, 300000), false, 'back-off over but last fetch under 60 s ago');
+    equal(shouldFetchOnRequest(0, 120000, 0), true, 'no back-off');
 }
 
 report();

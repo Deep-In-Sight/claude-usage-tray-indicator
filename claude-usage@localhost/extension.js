@@ -91,6 +91,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._querying = false;
         this._error = null;
         this._rateLimited = 0;  // consecutive HTTP 429 replies
+        this._retryAt = 0;      // ms since epoch: end of a 429 back-off, 0 when none
         this._timerId = 0;
         this._generation = 0;   // bumped on an account switch: older replies are dropped
         this._account = null;
@@ -228,7 +229,7 @@ class UsageIndicator extends PanelMenu.Button {
                                 this._clawdStatus = params.recursiveUnpack()[0];
                                 this._render();
                             } else if (name === 'RefreshRequested' &&
-                                       shouldFetchOnRequest(this._lastQuery, Date.now())) {
+                                       shouldFetchOnRequest(this._lastQuery, Date.now(), this._retryAt)) {
                                 this._query();
                             }
                         })),
@@ -613,6 +614,8 @@ class UsageIndicator extends PanelMenu.Button {
         }
         if (error && error !== this._error)
             console.warn(`Claude Usage: ${error}`);
+        // Clawd taps must not cut a rate-limit back-off short.
+        this._retryAt = error?.startsWith('Rate limited') ? Date.now() + delay * 1000 : 0;
         this._error = error;
         if (this._timerId)
             GLib.source_remove(this._timerId);
@@ -693,7 +696,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._title.text = this._account ? `Weekly usage · ${this._account}` : 'Weekly usage';
         this._note.text = this._error ?? '';
         this._note.visible = this._error !== null;
-        this._renderClawd();
+        this._clawdGuard(() => this._renderClawd());
     }
 
     _growBars() {
