@@ -47,14 +47,29 @@ const st = extra => ({...base, ...extra});
 }
 {
     const seen = Math.floor(new Date(2026, 11, 10, 17, 40, 0).getTime() / 1000);
+    const states = [
+        ['asleep', {text: 'asleep', kind: 'off'}, 'Tap Clawd to wake it'],
+        ['standalone', {text: 'on Wi-Fi', kind: 'info'}, 'Clawd is fetching usage itself'],
+        ['setup', {text: 'in setup', kind: 'info'}, "Clawd's setup hotspot is open"],
+        ['restarting', {text: 'restarting', kind: 'off'}, 'Restarting, back in a moment'],
+        ['out_of_reach', {text: 'out of reach', kind: 'off'}, 'Off, out of battery or too far away'],
+        ['', {text: 'out of reach', kind: 'off'}, 'Off, out of battery or too far away'],
+        [undefined, {text: 'out of reach', kind: 'off'}, 'Off, out of battery or too far away'],
+        ['bogus', {text: 'out of reach', kind: 'off'}, 'Off, out of battery or too far away'],
+    ];
     for (const link of ['away', 'connecting', 'paused']) {
-        const b = clawdBlock(st({link, last_seen: seen, battery_pct: 78}), now);
-        equal(b.pill, {text: 'asleep', kind: 'off'}, `${link} pill`);
-        equal(b.rows, [{key: 'Last seen', value: '17:40 · battery 78%'}], `${link} rows`);
-        equal(b.hint, 'Pat its head to wake it', `${link} hint`);
-        equal(b.showPair, false, `${link}: no Pair`);
+        for (const [reason, pill, hint] of states) {
+            const tag = `${link}/${reason}`;
+            const b = clawdBlock(st({link, away_reason: reason, last_seen: seen, battery_pct: 78}), now);
+            equal(b.pill, pill, `${tag} pill`);
+            equal(b.rows, [{key: 'Last seen', value: '17:40 · battery 78%'}], `${tag} rows`);
+            equal(b.hint, hint, `${tag} hint`);
+            equal(b.showPair, false, `${tag}: no Pair`);
+        }
         equal(linkDot(st({link})), 'away', `${link} dot`);
     }
+    equal(clawdBlock(st({away_reason: 'asleep'}), now).pill, {text: 'connected', kind: 'ok'},
+        'connected ignores a stale away_reason');
     equal(clawdBlock(st({link: 'away', last_seen: 0, battery_pct: -1}), now).rows[0].value,
         'not seen yet', 'away and never seen');
 }

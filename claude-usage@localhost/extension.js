@@ -412,7 +412,7 @@ class UsageIndicator extends PanelMenu.Button {
             hint.push(this._clawdNote);
         this._clawdTitle.text = block.title;
         this._clawdPill.visible = block.pill !== null;
-        for (const cls of ['ok', 'off', 'warn', 'pair'])
+        for (const cls of ['ok', 'off', 'warn', 'pair', 'info'])
             this._clawdPill.remove_style_class_name(cls);
         if (block.pill) {
             this._clawdPill.text = block.pill.text;

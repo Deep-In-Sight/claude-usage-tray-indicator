@@ -150,6 +150,11 @@
     width: 78px;
 }
 
+.claude-usage-pill.info {
+    background-color: #3584e4;
+    color: #ffffff;
+}
+
 .claude-usage-pill.pair {
     background-color: #9141ac;
     color: #ffffff;

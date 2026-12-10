@@ -96,6 +96,12 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(st["fw"].value, "")
         self.assertFalse(st["charging"].value)
         self.assertEqual(st["pairing_left_s"].value, 0)
+        self.assertEqual(st["away_reason"].value, "")
+
+    async def test_status_property_away_reason(self):
+        self.link.status.update({"link": "away", "away_reason": "standalone"})
+        st = await self.iface.get_status()
+        self.assertEqual(st["away_reason"].value, "standalone")
 
     async def test_status_property_pairing_left(self):
         self.link.status.update({"link": "connected", "pairing_left_s": 102})

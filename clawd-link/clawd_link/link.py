@@ -13,6 +13,9 @@ RETRY_S = 5.0
 BACKOFF_MAX_S = 30.0
 KEEPALIVE_S = 30.0
 PAIR_WINDOW_S = 120.0
+RESTART_GRACE_S = 60.0
+# status.bye_reason -> Status "away_reason" once the link is gone
+BYE_REASONS = {1: "asleep", 2: "standalone", 3: "setup", 4: "restarting"}
 
 log = logging.getLogger("clawd_link")
 
@@ -37,7 +40,8 @@ class Link:
         self._sleep = sleep
         self._on_frame = on_frame
         self.frame: bytes = b""                  # latest LED frame, empty when unknown
-        self.status: dict = {"link": "unpaired", "last_seen": None}
+        self.status: dict = {"link": "unpaired", "last_seen": None, "away_reason": ""}
+        self._restart_timer: Optional[asyncio.Task] = None
         self._cache: Optional[tuple] = None      # (Usage, measured_at)
         self._lock = asyncio.Lock()
         self._runnable = asyncio.Event()         # cleared while paused / pairing
@@ -56,10 +60,37 @@ class Link:
         self._on_change(dict(self.status))
 
     def _set_link(self, state: str):
-        if self.status.get("link") != state:
+        prev = self.status.get("link")
+        if prev != state:
             self.status["link"] = state
             if state != "connected":
                 self._set_frame(b"")
+            self._set_away_reason(prev, state)
+            self._emit()
+
+    def _set_away_reason(self, prev: Optional[str], state: str):
+        """Why Clawd is not connected: "" while connected / unpaired / pairing /
+        paused; after losing a connection the last goodbye, else out_of_reach."""
+        if state in ("connected", "unpaired", "pairing", "paused"):
+            self._cancel_restart_timer()
+            self.status["away_reason"] = ""
+        elif prev == "connected":
+            reason = BYE_REASONS.get(self.status.get("bye_reason") or 0, "out_of_reach")
+            self.status["away_reason"] = reason
+            if reason == "restarting":
+                self._cancel_restart_timer()
+                self._restart_timer = asyncio.ensure_future(self._restart_expiry())
+
+    def _cancel_restart_timer(self):
+        t, self._restart_timer = self._restart_timer, None
+        if t is not None and t is not asyncio.current_task():
+            t.cancel()
+
+    async def _restart_expiry(self):
+        """Restarting turns into out_of_reach after RESTART_GRACE_S without a reconnect."""
+        await self._sleep(RESTART_GRACE_S)
+        if self.status.get("away_reason") == "restarting":
+            self.status["away_reason"] = "out_of_reach"
             self._emit()
 
     def _set_frame(self, frame: bytes):
@@ -87,6 +118,12 @@ class Link:
             return False
         self.status.update(dataclasses.asdict(st))
         self._seen()
+        if st.bye_reason and self.status.get("link") == "connected" and not self._paused:
+            # Clawd said goodbye and is about to drop BLE: show why now, not at
+            # the next failed keepalive; _watch sees _down and drops the link
+            self._down.set()
+            self._set_link("away")
+            return True
         self._emit()
         return True
 
@@ -256,6 +293,8 @@ class Link:
             return
         self._backoff = RETRY_S
         await self._watch()
+        async with self._lock:
+            await self._drop()
         if self._runnable.is_set() and self.status["link"] == "away":
             await self._nap(RETRY_S)
 
@@ -275,6 +314,7 @@ class Link:
                 return False
             self._seen()
             self.status["link"] = "connected"
+            self._set_away_reason("away", "connected")
             self._apply_status(raw) or self._emit()
             self._apply_frame(frame)
             return True

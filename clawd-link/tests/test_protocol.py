@@ -73,7 +73,9 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(s.charging, e["charging"])
                 self.assertEqual(s.charged, e["charged"])
                 self.assertEqual(s.pairing_left_s, e.get("pairing_left_s", 0))
-                self.assertEqual(len(raw), 17 if e.get("pairing_left_s") else 15)
+                self.assertEqual(s.bye_reason, e.get("bye_reason", 0))
+                self.assertEqual(len(raw), 18 if e.get("bye_reason") else
+                                 17 if e.get("pairing_left_s") else 15)
                 self.assertEqual(p.encode_status(s), raw)
 
     def test_rounding_table(self):
@@ -92,6 +94,16 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(p.pct_to_x10(0.25), 3)
         self.assertEqual(p.pct_to_x10(0.05), 1)
         self.assertEqual(p.pct_to_x10(float("nan")), 0)
+
+    def test_status_accepts_15_17_18_bytes(self):
+        base = bytes.fromhex("01010203000100500f0f0078000000")
+        self.assertEqual(p.decode_status(base).bye_reason, 0)
+        self.assertEqual(p.decode_status(base + b"\x78\x00").pairing_left_s, 120)
+        s = p.decode_status(base + b"\x00\x00\x04")
+        self.assertEqual((s.pairing_left_s, s.bye_reason), (0, 4))
+        for bad in (base[:14], base + b"\0", base + bytes(4)):
+            with self.assertRaises(ValueError):
+                p.decode_status(bad)
 
     def test_status_unknown_battery(self):
         s = p.decode_status(bytes.fromhex("01010203000100ff000001ffffffff"))
@@ -121,7 +133,7 @@ class ProtocolTests(unittest.TestCase):
         raw = bytes.fromhex("01010203000000500f0f01ffffffff")
         self.assertEqual(p.decode_status(raw).pairing_left_s, 0)
         self.assertEqual(p.decode_status(raw + (300).to_bytes(2, "little")).pairing_left_s, 300)
-        for bad in (raw + b"\0", raw + b"\0\0\0"):
+        for bad in (raw + b"\0", raw + b"\0\0\0\0"):
             with self.assertRaises(ValueError):
                 p.decode_status(bad)
 

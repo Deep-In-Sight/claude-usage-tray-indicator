@@ -202,6 +202,88 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("window closed", res)
         self.assertEqual(self.link.status["link"], "unpaired")
 
+    # ---- away_reason ----------------------------------------------------
+    def _bye(self, reason):
+        s = protocol.Status("1.2.3", "xiao-dev", "ble", "awake", 80, 3900, True, False, False, 5,
+                            bye_reason=reason)
+        self.t.notify("status", protocol.encode_status(s))
+
+    async def test_away_reason_empty_while_connected_and_unpaired(self):
+        self.assertEqual(self.link.status["away_reason"], "")
+        await self.start()
+        self.assertEqual(self.link.status["link"], "connected")
+        self.assertEqual(self.link.status["away_reason"], "")
+
+    async def test_goodbye_reasons_show_at_once_and_clear_on_reconnect(self):
+        for code, name in ((1, "asleep"), (2, "standalone"), (3, "setup"), (4, "restarting")):
+            with self.subTest(name):
+                self.t = FakeTransport()
+                self.t.status_bytes = protocol.encode_status(S)
+                self.link = Link(self.t, self.clock, self.changes.append, self._refresh,
+                                 sleep=self.sleep)
+                await self.asyncTearDown()
+                await self.start()
+                self._bye(code)
+                await settle()
+                self.assertEqual(self.link.status["link"], "away")
+                self.assertEqual(self.link.status["away_reason"], name)
+                self.assertFalse(self.t.connected)
+                self.sleep.tick()          # retry nap ends, Clawd is back
+                await settle()
+                self.assertEqual(self.link.status["link"], "connected")
+                self.assertEqual(self.link.status["away_reason"], "")
+
+    async def test_link_lost_without_goodbye_is_out_of_reach(self):
+        await self.start()
+        self.t.connected = False
+        async def bad():
+            raise LinkError("timeout")
+        self.t.read_status = bad
+        self.sleep.tick()
+        await settle()
+        self.assertEqual(self.link.status["link"], "away")
+        self.assertEqual(self.link.status["away_reason"], "out_of_reach")
+
+    async def test_goodbye_then_failed_reconnects_keep_the_reason(self):
+        await self.start()
+        self._bye(2)
+        await settle()
+        self.t.connect_errors = [LinkError("x"), LinkError("x")]
+        for _ in range(2):
+            self.sleep.tick()
+            await settle()
+        self.assertEqual(self.link.status["away_reason"], "standalone")
+
+    async def test_restarting_becomes_out_of_reach_after_60s(self):
+        await self.start()
+        self._bye(4)
+        await settle()
+        self.assertEqual(self.link.status["away_reason"], "restarting")
+        self.assertIn(60.0, self.sleep.durations)
+        n = len(self.changes)
+        self.t.connect_errors = [LinkError("x")] * 5
+        self.sleep.tick()      # releases the 60 s timer (and the retry naps)
+        await settle()
+        self.assertEqual(self.link.status["away_reason"], "out_of_reach")
+        self.assertGreater(len(self.changes), n)
+        self.assertEqual(self.changes[-1]["away_reason"], "out_of_reach")
+
+    async def test_restart_reconnect_before_60s_cancels_the_timer(self):
+        await self.start()
+        self._bye(4)
+        await settle()
+        self.sleep.tick()          # reconnect succeeds; timer released too, but cancelled first
+        await settle()
+        self.assertEqual(self.link.status["link"], "connected")
+        self.assertEqual(self.link.status["away_reason"], "")
+
+    async def test_pause_clears_reason(self):
+        await self.start()
+        self._bye(1)
+        await settle()
+        await self.link.pause()
+        self.assertEqual(self.link.status["away_reason"], "")
+
     async def test_keepalive_failure_marks_away(self):
         await self.start()
         self.t.connected = False   # device vanished silently

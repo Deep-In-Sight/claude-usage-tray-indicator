@@ -7,7 +7,8 @@ block in each state without Bluetooth or a Clawd:
     PREVIEW_HELPER="$HOME/.local/share/clawd-link/venv/bin/python dev/fake_link.py connected" \
         dev/preview_shell.sh dev/out/clawd-connected.png
 
-States: connected | pairing (connected, pairing window open) | away | unpaired. PushUsage calls are printed.
+States: connected | pairing (connected, pairing window open) | away (no reason) | asleep |
+standalone | setup | restarting | out_of_reach | unpaired. PushUsage calls are printed.
 The connected state serves a sample LED frame (45 % / 9 % used, white eyes, dim
 desk brightness) through the Frame property; set FAKE_NO_FRAME=1 to behave like
 old firmware without the characteristic (Frame stays empty).
@@ -25,6 +26,16 @@ STATES = {
     "connected": dict(link="connected", battery_pct=82, on_usb=False, last_usage_age_s=120),
     "away": dict(link="away", battery_pct=78, on_usb=False, last_usage_age_s=-1,
                  last_seen=int(time.time()) - 25 * 60),
+    "asleep": dict(link="away", away_reason="asleep", battery_pct=78, on_usb=False,
+                   last_usage_age_s=-1, last_seen=int(time.time()) - 25 * 60),
+    "standalone": dict(link="away", away_reason="standalone", battery_pct=78, on_usb=False,
+                       last_usage_age_s=-1, last_seen=int(time.time()) - 5 * 60),
+    "setup": dict(link="away", away_reason="setup", battery_pct=78, on_usb=False,
+                  last_usage_age_s=-1, last_seen=int(time.time()) - 2 * 60),
+    "restarting": dict(link="away", away_reason="restarting", battery_pct=78, on_usb=False,
+                       last_usage_age_s=-1, last_seen=int(time.time()) - 20),
+    "out_of_reach": dict(link="away", away_reason="out_of_reach", battery_pct=78, on_usb=False,
+                         last_usage_age_s=-1, last_seen=int(time.time()) - 3 * 3600),
     "pairing": dict(link="connected", battery_pct=82, on_usb=False, last_usage_age_s=180,
                     pairing_left_s=102),
     "unpaired": dict(link="unpaired", battery_pct=-1, on_usb=False, last_usage_age_s=-1),
@@ -54,6 +65,7 @@ def status(name):
         "on_usb": Variant("b", st["on_usb"]), "charging": Variant("b", False),
         "charged": Variant("b", False), "last_usage_age_s": Variant("i", st["last_usage_age_s"]),
         "pairing_left_s": Variant("i", st.get("pairing_left_s", 0)),
+        "away_reason": Variant("s", st.get("away_reason", "")),
     }
 
 

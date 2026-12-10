@@ -49,6 +49,7 @@ class Status:
     charged: bool
     last_usage_age_s: Optional[int]
     pairing_left_s: int = 0     # pairing window seconds left, 0 = closed
+    bye_reason: int = 0         # 0 none, 1 sleep, 2 standalone, 3 setup hotspot, 4 restart
 
 
 def pct_to_x10(pct: float) -> int:
@@ -90,10 +91,11 @@ def encode_time(unix_s: int) -> bytes:
 
 
 def decode_status(b: bytes) -> Status:
-    if len(b) not in (_STATUS.size, _STATUS.size + 2):      # 15 (old) or 17 bytes
+    if len(b) not in (_STATUS.size, _STATUS.size + 2, _STATUS.size + 3):   # 15, 17 or 18 bytes
         raise ValueError("status: bad length %d" % len(b))
     ver, ma, mi, pa, board, mode, power, bpct, bmv, flags, age = _STATUS.unpack(b[:_STATUS.size])
-    pairing_left = struct.unpack("<H", b[_STATUS.size:])[0] if len(b) > _STATUS.size else 0
+    pairing_left = struct.unpack("<H", b[15:17])[0] if len(b) >= 17 else 0
+    bye = b[17] if len(b) == 18 else 0
     if ver != VERSION:
         raise ValueError("status: bad version %d" % ver)
     if board >= len(BOARDS) or mode >= len(MODES) or power >= len(POWERS):
@@ -105,7 +107,7 @@ def decode_status(b: bytes) -> Status:
         battery_mv=None if bmv == 0 else bmv,
         on_usb=bool(flags & 1), charging=bool(flags & 2), charged=bool(flags & 4),
         last_usage_age_s=None if age == _NEVER else age,
-        pairing_left_s=pairing_left)
+        pairing_left_s=pairing_left, bye_reason=bye)
 
 
 def encode_status(s: Status) -> bytes:
@@ -118,8 +120,11 @@ def encode_status(s: Status) -> bytes:
         255 if s.battery_pct is None else s.battery_pct,
         0 if s.battery_mv is None else s.battery_mv, flags,
         _NEVER if s.last_usage_age_s is None else s.last_usage_age_s)
-    # 17 bytes only while a pairing window is open (15 = old layout, same meaning)
-    return raw + struct.pack("<H", min(s.pairing_left_s, 0xFFFF)) if s.pairing_left_s else raw
+    # 18 bytes with a goodbye, 17 while a pairing window is open, else 15 (old layout, same meaning)
+    tail = struct.pack("<H", min(s.pairing_left_s, 0xFFFF))
+    if s.bye_reason:
+        return raw + tail + bytes([s.bye_reason & 0xFF])
+    return raw + tail if s.pairing_left_s else raw
 
 
 FRAME_LEN = 66      # 22 x RGB: eye_l, eye_r, top 1-10, bottom 1-10

@@ -197,6 +197,19 @@ export function figureShapes(leds, body) {
 }
 
 /**
+ * Not-connected states by the helper's away_reason ("" or unknown, e.g. never
+ * connected yet or an older helper: out of reach). Blue = Clawd is fine and
+ * busy elsewhere, grey = nothing to do but wait or wake it.
+ */
+export const AWAY_STATES = {
+    asleep: {pill: 'asleep', kind: 'off', hint: 'Tap Clawd to wake it'},
+    standalone: {pill: 'on Wi-Fi', kind: 'info', hint: 'Clawd is fetching usage itself'},
+    setup: {pill: 'in setup', kind: 'info', hint: "Clawd's setup hotspot is open"},
+    restarting: {pill: 'restarting', kind: 'off', hint: 'Restarting, back in a moment'},
+    out_of_reach: {pill: 'out of reach', kind: 'off', hint: 'Off, out of battery or too far away'},
+};
+
+/**
  * The card's Clawd block, as in the mockup: a heading with a status pill
  * (kind 'ok' green | 'off' grey | 'warn' orange), key/value rows (a row may
  * carry a battery icon name) and a dim hint under the values. `status` is the
@@ -232,16 +245,17 @@ export function clawdBlock(status, now = new Date(), elapsedS = 0) {
         };
     case 'pairing':
         return {...none, title: 'Clawd', pill: {text: 'pairing', kind: 'warn'}};
-    default: {   // away, connecting, paused
+    default: {   // away, connecting, paused: why Clawd is gone, from the helper's away_reason
         let seen = 'not seen yet';
         if (status.last_seen > 0) {
             seen = formatClock(new Date(status.last_seen * 1000));
             if ((status.battery_pct ?? -1) >= 0)
                 seen += ` · battery ${status.battery_pct}%`;
         }
+        const gone = AWAY_STATES[status.away_reason] ?? AWAY_STATES.out_of_reach;
         return {
-            ...none, title: 'Clawd', pill: {text: 'asleep', kind: 'off'},
-            rows: [{key: 'Last seen', value: seen}], hint: 'Pat its head to wake it',
+            ...none, title: 'Clawd', pill: {text: gone.pill, kind: gone.kind},
+            rows: [{key: 'Last seen', value: seen}], hint: gone.hint,
         };
     }
     }

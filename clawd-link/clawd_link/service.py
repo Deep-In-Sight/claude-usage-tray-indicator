@@ -41,6 +41,7 @@ def status_to_variants(st: dict) -> dict:
         "charged": Variant("b", bool(st.get("charged", False))),
         "last_usage_age_s": Variant("i", _i32(st.get("last_usage_age_s"))),
         "pairing_left_s": Variant("i", _i32(st.get("pairing_left_s") or 0)),
+        "away_reason": Variant("s", st.get("away_reason") or ""),
     }
 
 
