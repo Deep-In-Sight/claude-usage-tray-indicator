@@ -46,6 +46,7 @@ After that it starts by itself at every login.
 | --- | --- |
 | Turn it off | Click the indicator, then **Quit**. It stays off until you turn it on again. |
 | Turn it on | `gnome-extensions enable claude-usage@localhost`, or switch on "Claude Usage" in the Extensions app. |
+| Switch Claude login | Click the indicator, then **Account**. Needs the separate `~/.local/bin/claude-switch` script and logins it saved; the menu says so if there are none. |
 | Update | `git pull`, run `./install.sh`, restart GNOME Shell. |
 | Remove | `./install.sh --uninstall` |
 

@@ -1,6 +1,6 @@
 // Unit tests for the data and text helpers (no shell, no network).
 //
-// Run from the repo:  gjs -m claude_usage_indicator/tests/test_usage.js
+// Run from the repo:  gjs -m tests/test_usage.js
 
 import {
     barFraction, formatPercent, formatReset, formatUpdated, levelOf, parseLimits, parseTime,

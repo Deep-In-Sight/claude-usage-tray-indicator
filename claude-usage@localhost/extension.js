@@ -15,6 +15,10 @@
 // ~/.claude/.credentials.json. One reply carries both limits. The token is
 // only read, never refreshed or written (refreshing would race with Claude
 // Code and could sign it out).
+//
+// Account menu: switches between the Claude logins saved by claude-switch
+// (~/.local/bin/claude-switch, logins in ~/.claude/accounts/). Running Claude
+// Code sessions keep the account they started with.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -54,6 +58,11 @@ const RING_RGB = {
     critical: [0.96, 0.38, 0.32],
 };
 
+const HOME = GLib.get_home_dir();
+const ACCOUNTS_DIR = GLib.build_filenamev([HOME, '.claude', 'accounts']);
+const SWITCH_COMMAND = GLib.build_filenamev([HOME, '.local', 'bin', 'claude-switch']);
+const CREDENTIALS_SUFFIX = '.credentials.json';
+
 const SIGN_IN_EXPIRED = 'Sign-in expired: open Claude Code to renew it';
 
 function isCancelled(error) {
@@ -78,6 +87,8 @@ class UsageIndicator extends PanelMenu.Button {
         this._error = null;
         this._rateLimited = 0;  // consecutive HTTP 429 replies
         this._timerId = 0;
+        this._generation = 0;   // bumped on an account switch: older replies are dropped
+        this._account = null;
         this._cancellable = new Gio.Cancellable();
         this._session = new Soup.Session({timeout: 20, user_agent: 'claude-usage-indicator/2.0'});
 
@@ -105,12 +116,13 @@ class UsageIndicator extends PanelMenu.Button {
         const card = new St.BoxLayout({vertical: true, style_class: 'claude-usage-card'});
         const header = new St.BoxLayout({style_class: 'claude-usage-header'});
         header.add_child(new St.Icon({gicon: robot, icon_size: 24}));
-        header.add_child(new St.Label({
+        this._title = new St.Label({
             text: 'Weekly usage',
             style_class: 'claude-usage-title',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
-        }));
+        });
+        header.add_child(this._title);
         this._updated = new St.Label({
             style_class: 'claude-usage-small',
             opacity: DIM_OPACITY,
@@ -133,6 +145,8 @@ class UsageIndicator extends PanelMenu.Button {
         this.menu.box.add_child(card);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this._accountMenu = new PopupMenu.PopupSubMenuMenuItem('Account');
+        this.menu.addMenuItem(this._accountMenu);
         this._quitItem = new PopupMenu.PopupMenuItem('Quit');
         this._quitItem.connect('activate', () => this._quit(extension.uuid));
         this.menu.addMenuItem(this._quitItem);
@@ -141,10 +155,12 @@ class UsageIndicator extends PanelMenu.Button {
             if (!open)
                 return;
             this._growBars();
+            this._loadAccounts();
             this._queryNow();
         });
 
         this._render();
+        this._loadAccounts();
         this._loadCache();
         this._query();
     }
@@ -181,6 +197,99 @@ class UsageIndicator extends PanelMenu.Button {
             this._quitId = 0;
             Main.extensionManager.disableExtension(uuid);
             return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // -- accounts (claude-switch)
+
+    _loadAccounts() {
+        const dir = Gio.File.new_for_path(ACCOUNTS_DIR);
+        dir.get_child('current').load_contents_async(this._cancellable, (file, result) => {
+            let current = null;
+            try {
+                current = new TextDecoder().decode(file.load_contents_finish(result)[1]).trim() || null;
+            } catch (e) {
+                if (isCancelled(e))
+                    return;
+            }
+            dir.enumerate_children_async('standard::name', Gio.FileQueryInfoFlags.NONE,
+                GLib.PRIORITY_DEFAULT, this._cancellable, (d, res) => {
+                    let names = [];
+                    try {
+                        const files = d.enumerate_children_finish(res);
+                        for (let info; (info = files.next_file(null));) {
+                            const name = info.get_name();
+                            if (name.endsWith(CREDENTIALS_SUFFIX))
+                                names.push(name.slice(0, -CREDENTIALS_SUFFIX.length));
+                        }
+                        files.close(null);
+                    } catch (e) {
+                        if (isCancelled(e))
+                            return;
+                    }
+                    names.sort();
+                    this._account = current;
+                    this._fillAccountMenu(names, current);
+                    this._render();
+                });
+        });
+    }
+
+    _fillAccountMenu(names, current) {
+        const sub = this._accountMenu;
+        sub.label.text = current ? `Account: ${current}` : 'Account';
+        sub.menu.removeAll();
+        if (!names.length) {
+            const item = new PopupMenu.PopupMenuItem('No saved logins: see claude-switch');
+            item.setSensitive(false);
+            sub.menu.addMenuItem(item);
+            return;
+        }
+        for (const name of names) {
+            const item = new PopupMenu.PopupMenuItem(name);
+            item.setOrnament(name === current ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+            if (name !== current)
+                item.connect('activate', () => this._switchTo(name));
+            sub.menu.addMenuItem(item);
+        }
+        const hint = new PopupMenu.PopupMenuItem('Open Claude sessions keep their account');
+        hint.setSensitive(false);
+        sub.menu.addMenuItem(hint);
+    }
+
+    _switchTo(name) {
+        let proc;
+        try {
+            proc = Gio.Subprocess.new([SWITCH_COMMAND, name],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE);
+        } catch (e) {
+            this._error = `Could not run claude-switch: ${e.message}`;
+            this._render();
+            return;
+        }
+        proc.communicate_utf8_async(null, this._cancellable, (p, result) => {
+            let output = '';
+            try {
+                [, output] = p.communicate_utf8_finish(result);
+            } catch (e) {
+                if (isCancelled(e))
+                    return;
+            }
+            if (!p.get_successful()) {
+                this._error = `Switch failed: ${(output ?? '').trim() || 'claude-switch error'}`;
+                this._render();
+                return;
+            }
+            // New account: drop the old numbers and any query still in flight.
+            this._generation++;
+            this._querying = false;
+            this._limits = parseLimits({});
+            this._lastOk = 0;
+            this._lastQuery = 0;
+            this._rateLimited = 0;
+            this._error = null;
+            this._loadAccounts();
+            this._query();
         });
     }
 
@@ -247,7 +356,10 @@ class UsageIndicator extends PanelMenu.Button {
         this._querying = true;
         this._lastQuery = Date.now();
         this._render();     // shows "Updating…" on an open card
+        const generation = this._generation;
         this._credentials.load_contents_async(this._cancellable, (file, result) => {
+            if (generation !== this._generation)
+                return;
             let token;
             try {
                 const [, contents] = file.load_contents_finish(result);
@@ -264,11 +376,11 @@ class UsageIndicator extends PanelMenu.Button {
                     this._finish({error: 'Not signed in: no Claude Code login found'});
                 return;
             }
-            this._request(token);
+            this._request(token, generation);
         });
     }
 
-    _request(token) {
+    _request(token, generation) {
         const message = Soup.Message.new('GET', USAGE_URL);
         // Never follow a redirect: the token must only ever go to this host.
         message.set_flags(Soup.MessageFlags.NO_REDIRECT);
@@ -279,6 +391,8 @@ class UsageIndicator extends PanelMenu.Button {
             (session, result) => {
                 // Whatever goes wrong in here, the next poll must still be
                 // scheduled: an escaped exception would freeze the indicator.
+                if (generation !== this._generation)
+                    return;
                 try {
                     this._onReply(session, result, message);
                 } catch (e) {
@@ -420,6 +534,7 @@ class UsageIndicator extends PanelMenu.Button {
             this._updated.text = formatUpdated(new Date(this._lastOk * 1000), now);
         else
             this._updated.text = this._querying ? 'Loading…' : 'No data yet';
+        this._title.text = this._account ? `Weekly usage · ${this._account}` : 'Weekly usage';
         this._note.text = this._error ?? '';
         this._note.visible = this._error !== null;
     }
