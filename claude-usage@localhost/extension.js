@@ -33,8 +33,9 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    barFraction, formatPercent, formatReset, formatUpdated, levelOf, parseLimits,
+    SIGN_IN_EXPIRED, barFraction, formatPercent, formatReset, formatUpdated, levelOf, parseLimits,
 } from './usage.js';
+import {clawdBlock, linkDot, shouldFetchOnRequest, usageArgs} from './clawd.js';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 // Background refresh. The endpoint is rate limited per account, measured at
@@ -63,7 +64,11 @@ const ACCOUNTS_DIR = GLib.build_filenamev([HOME, '.claude', 'accounts']);
 const SWITCH_COMMAND = GLib.build_filenamev([HOME, '.local', 'bin', 'claude-switch']);
 const CREDENTIALS_SUFFIX = '.credentials.json';
 
-const SIGN_IN_EXPIRED = 'Sign-in expired: open Claude Code to renew it';
+// clawd-link helper (session bus), see clawd-link/ and clawd.js.
+const CLAWD_NAME = 'org.clawd.Link';
+const CLAWD_PATH = '/org/clawd/Link';
+const CLAWD_IFACE = 'org.clawd.Link1';
+const PAIR_TIMEOUT_MS = 150000;     // Pair() scans and bonds: well over the 25 s default
 
 function isCancelled(error) {
     return error instanceof GLib.Error &&
@@ -97,11 +102,25 @@ class UsageIndicator extends PanelMenu.Button {
 
         // -- top bar
         const box = new St.BoxLayout({style_class: 'claude-usage-panel'});
-        box.add_child(new St.Icon({
+        // The icon with Clawd's link dot overlaid on its lower right corner.
+        const iconBin = new St.Widget({
+            layout_manager: new Clutter.BinLayout(),
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        iconBin.add_child(new St.Icon({
             gicon: robot,
             style_class: 'claude-usage-panel-icon',
-            y_align: Clutter.ActorAlign.CENTER,
         }));
+        this._dot = new St.Widget({
+            style_class: 'claude-usage-dot',
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.END,
+            visible: false,
+        });
+        iconBin.add_child(this._dot);
+        box.add_child(iconBin);
         this._ring = new St.DrawingArea({
             style_class: 'claude-usage-ring',
             y_align: Clutter.ActorAlign.CENTER,
@@ -144,6 +163,24 @@ class UsageIndicator extends PanelMenu.Button {
         card.add_child(this._note);
         this.menu.box.add_child(card);
 
+        // -- Clawd block: status from the clawd-link helper
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this._clawdBox = new St.BoxLayout({vertical: true, style_class: 'claude-usage-clawd',
+            width: BAR_WIDTH + 24});     // as wide as the card: long hints wrap, never widen the menu
+        this._clawdTitle = new St.Label({style_class: 'claude-usage-name'});
+        this._clawdBox.add_child(this._clawdTitle);
+        this._clawdLines = new St.Label({style_class: 'claude-usage-small', opacity: DIM_OPACITY});
+        this._clawdLines.clutter_text.line_wrap = true;
+        this._clawdBox.add_child(this._clawdLines);
+        this.menu.box.add_child(this._clawdBox);
+        this._pairItem = new PopupMenu.PopupMenuItem('Pair Clawd…');
+        this._pairItem.connect('activate', () => this._clawdPair());
+        this.menu.addMenuItem(this._pairItem);
+        this._clawdStatus = null;   // the helper's Status dict, null while it is not running
+        this._clawdNote = null;     // reply of the last Pair() call
+        this._clawdProxy = null;
+        this._clawdSignals = [];
+
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._accountMenu = new PopupMenu.PopupSubMenuMenuItem('Account');
         this.menu.addMenuItem(this._accountMenu);
@@ -163,6 +200,124 @@ class UsageIndicator extends PanelMenu.Button {
         this._loadAccounts();
         this._loadCache();
         this._query();
+        this._clawdConnect();
+    }
+
+    // -- Clawd (clawd-link helper on the session bus). All calls are async and
+    // every callback is guarded: a helper fault must never reach the shell.
+
+    _clawdConnect() {
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START, null,
+            CLAWD_NAME, CLAWD_PATH, CLAWD_IFACE, this._cancellable, (_o, result) => {
+                try {
+                    const proxy = Gio.DBusProxy.new_for_bus_finish(result);
+                    if (this._cancellable.is_cancelled())
+                        return;
+                    this._clawdProxy = proxy;
+                    this._clawdSignals = [
+                        proxy.connect('notify::g-name-owner', () => this._clawdGuard(() => {
+                            this._clawdReadStatus();
+                            // Helper (re)started: give it the numbers we have.
+                            if (proxy.g_name_owner)
+                                this._clawdPush();
+                        })),
+                        proxy.connect('g-properties-changed',
+                            () => this._clawdGuard(() => this._clawdReadStatus())),
+                        proxy.connect('g-signal', (_p, _sender, name, params) => this._clawdGuard(() => {
+                            if (name === 'StatusChanged') {
+                                this._clawdStatus = params.recursiveUnpack()[0];
+                                this._render();
+                            } else if (name === 'RefreshRequested' &&
+                                       shouldFetchOnRequest(this._lastQuery, Date.now())) {
+                                this._query();
+                            }
+                        })),
+                    ];
+                    this._clawdReadStatus();
+                    this._clawdPush();
+                } catch (e) {
+                    if (!isCancelled(e))
+                        console.warn(`Claude Usage: Clawd link unavailable: ${e.message}`);
+                }
+            });
+    }
+
+    _clawdGuard(fn) {
+        try {
+            fn();
+        } catch (e) {
+            console.warn(`Claude Usage: Clawd link: ${e.message}`);
+        }
+    }
+
+    _clawdReadStatus() {
+        const proxy = this._clawdProxy;
+        let status = null;
+        if (proxy?.g_name_owner) {
+            const cached = proxy.get_cached_property('Status');
+            status = cached ? cached.recursiveUnpack() : {link: 'unpaired'};
+        }
+        this._clawdStatus = status;
+        if (!status)
+            this._clawdNote = null;
+        this._render();
+    }
+
+    /** Send the numbers on screen to Clawd (no-op without the helper or numbers). */
+    _clawdPush() {
+        const proxy = this._clawdProxy;
+        if (!proxy?.g_name_owner)
+            return;
+        const args = usageArgs(this._limits, this._lastOk, this._error, Date.now() / 1000);
+        if (!args)
+            return;
+        proxy.call('PushUsage', new GLib.Variant('(dxbdxsu)', args), Gio.DBusCallFlags.NONE, -1,
+            this._cancellable, (p, result) => {
+                try {
+                    p.call_finish(result);
+                } catch (e) {
+                    if (!isCancelled(e))
+                        console.warn(`Claude Usage: PushUsage failed: ${e.message}`);
+                }
+            });
+    }
+
+    _clawdPair() {
+        const proxy = this._clawdProxy;
+        if (!proxy?.g_name_owner)
+            return;
+        this._clawdNote = 'Looking for Clawd…';
+        this._render();
+        proxy.call('Pair', null, Gio.DBusCallFlags.NONE, PAIR_TIMEOUT_MS, this._cancellable,
+            (p, result) => {
+                try {
+                    this._clawdNote = p.call_finish(result).recursiveUnpack()[0] || null;
+                } catch (e) {
+                    if (isCancelled(e))
+                        return;
+                    if (e instanceof GLib.Error)
+                        Gio.DBusError.strip_remote_error(e);
+                    this._clawdNote = `Pairing failed: ${e.message}`;
+                }
+                this._clawdGuard(() => this._render());
+            });
+    }
+
+    _renderClawd() {
+        const block = clawdBlock(this._clawdStatus, new Date());
+        const lines = [...block.lines];
+        if (this._clawdNote && this._clawdStatus?.link !== 'connected')
+            lines.push(this._clawdNote);
+        this._clawdTitle.text = block.title;
+        this._clawdLines.text = lines.join('\n');
+        this._clawdLines.visible = lines.length > 0;
+        this._pairItem.visible = block.showPair;
+        const dot = linkDot(this._clawdStatus);
+        this._dot.visible = dot !== null;
+        for (const cls of ['connected', 'away'])
+            this._dot.remove_style_class_name(cls);
+        if (dot)
+            this._dot.add_style_class_name(dot);
     }
 
     _addRow(card) {
@@ -467,6 +622,7 @@ class UsageIndicator extends PanelMenu.Button {
             return GLib.SOURCE_REMOVE;
         });
         this._render();
+        this._clawdPush();
     }
 
     // -- drawing
@@ -537,6 +693,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._title.text = this._account ? `Weekly usage · ${this._account}` : 'Weekly usage';
         this._note.text = this._error ?? '';
         this._note.visible = this._error !== null;
+        this._renderClawd();
     }
 
     _growBars() {
@@ -554,6 +711,10 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     destroy() {
+        for (const id of this._clawdSignals)
+            this._clawdProxy?.disconnect(id);
+        this._clawdSignals = [];
+        this._clawdProxy = null;
         this._cancellable.cancel();
         if (this._timerId) {
             GLib.source_remove(this._timerId);

@@ -69,7 +69,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 fi
 
 mkdir -p "$ext_dir"
-install -m 644 "$src_dir"/metadata.json "$src_dir"/extension.js "$src_dir"/usage.js \
+install -m 644 "$src_dir"/metadata.json "$src_dir"/extension.js "$src_dir"/usage.js "$src_dir"/clawd.js \
     "$src_dir"/stylesheet.css "$src_dir"/clawd.svg "$ext_dir/"
 
 if "$gnome_extensions" enable "$uuid" 2>/dev/null; then

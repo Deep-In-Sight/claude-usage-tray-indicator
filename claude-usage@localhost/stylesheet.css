@@ -63,3 +63,23 @@
 .claude-usage-fill.critical {
     background-color: #f66151;
 }
+
+/* Clawd: link dot on the top-bar icon and the block under the bars */
+.claude-usage-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+}
+
+.claude-usage-dot.connected {
+    background-color: #57e389;
+}
+
+.claude-usage-dot.away {
+    background-color: #9a9996;
+}
+
+.claude-usage-clawd {
+    padding: 4px 12px 6px 12px;
+    spacing: 2px;
+}

@@ -3,35 +3,10 @@
 // Run from the repo:  gjs -m tests/test_usage.js
 
 import {
-    barFraction, formatPercent, formatReset, formatUpdated, levelOf, parseLimits, parseTime,
+    barFraction, formatAge, formatPercent, formatReset, formatUpdated, levelOf, parseLimits, parseTime,
 } from '../claude-usage@localhost/usage.js';
 
-// Trimmed copy of a real reply from the usage endpoint.
-const SAMPLE = {
-    seven_day: {utilization: 71.0, resets_at: '2026-11-21T16:00:00.113116+00:00'},
-    limits: [
-        {
-            kind: 'weekly_all', group: 'weekly', percent: 71, severity: 'normal',
-            resets_at: '2026-11-21T16:00:00.113116+00:00', scope: null,
-        },
-        {
-            kind: 'weekly_scoped', group: 'weekly', percent: 76, severity: 'warning',
-            resets_at: '2026-11-21T16:00:00.113280+00:00',
-            scope: {model: {id: null, display_name: 'Fable'}, surface: null},
-        },
-    ],
-};
-
-let failures = 0;
-let checks = 0;
-
-function equal(actual, expected, what) {
-    checks++;
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-        failures++;
-        printerr(`FAIL ${what}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
-    }
-}
+import {SAMPLE, equal, report} from './fixtures.js';
 
 // -- parsing
 {
@@ -101,6 +76,14 @@ function equal(actual, expected, what) {
     equal(formatUpdated(plus(-20 * 60), now), 'Updated Thu 23:00', 'updated yesterday names the day');
 }
 
-print(`${checks - failures}/${checks} checks passed`);
-if (failures)
-    imports.system.exit(1);
+// -- age of numbers (Clawd block)
+{
+    equal(formatAge(0), 'just now', 'zero seconds');
+    equal(formatAge(59), 'just now', 'under a minute');
+    equal(formatAge(120), '2 min ago', 'two minutes');
+    equal(formatAge(3599), '59 min ago', 'just under an hour');
+    equal(formatAge(7200), '2 h ago', 'two hours');
+    equal(formatAge(3 * 86400 + 5), '3 d ago', 'three days');
+}
+
+report();

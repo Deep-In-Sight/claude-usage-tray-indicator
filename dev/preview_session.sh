@@ -10,10 +10,15 @@ gsettings set org.gnome.shell enabled-extensions \
     "['claude-usage@localhost', 'preview-helper@localhost']"
 gsettings set org.gnome.desktop.interface color-scheme "${PREVIEW_SCHEME:-prefer-dark}"
 
+if [ -n "${PREVIEW_HELPER:-}" ]; then
+    $PREVIEW_HELPER > "$XDG_RUNTIME_DIR/helper.log" 2>&1 &
+    helper=$!
+fi
+
 gnome-shell --headless --wayland --mode=ubuntu --virtual-monitor 1920x1080 \
     > "$XDG_RUNTIME_DIR/shell.log" 2>&1 &
 shell=$!
-trap 'kill "$shell" 2>/dev/null || true' EXIT
+trap 'kill "$shell" ${helper:-} 2>/dev/null || true' EXIT
 
 shell_eval() {
     gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
@@ -62,5 +67,9 @@ else
     echo "saved reply: none"
 fi
 
+if [ -n "${helper:-}" ]; then
+    echo "--- helper log"
+    cat "$XDG_RUNTIME_DIR/helper.log" || true
+fi
 echo "--- shell log lines about the extension"
 grep -i -E 'claude|JS ERROR|JS WARNING' "$XDG_RUNTIME_DIR/shell.log" | head -20 || true

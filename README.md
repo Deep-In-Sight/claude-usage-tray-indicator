@@ -61,6 +61,26 @@ What the display tells you:
 | A grey note at the bottom of the card | Why the latest query failed. The numbers above are the last good ones. |
 | `–%` and "no data" | Nothing has ever been fetched, usually because Claude Code is not signed in. |
 
+## Clawd desk gadget
+
+If you have a Clawd (the desk robot from the `clawd` project), the extension
+shows its status under the bars and passes it the numbers it already has. It
+never makes an extra usage request for Clawd: a tap on Clawd's head asks for a
+refresh, and the extension fetches only if its last fetch is at least a minute
+old.
+
+Bluetooth is handled by the `clawd-link` helper (a systemd user service that
+`./install.sh` sets up; skip it with `--no-helper`). The extension talks to it
+on the session bus (`org.clawd.Link`); if the helper is not running the block
+just reads "Clawd link not running" and nothing else changes.
+
+| What you see | Meaning |
+|---|---|
+| Green dot on the top-bar icon | Clawd is connected. |
+| Grey dot | Clawd is paired but asleep or out of range. |
+| No dot | Helper not running, or no Clawd paired. |
+| "Pair Clawd…" | No Clawd paired: hold its head ~6 s until the eyes turn purple, then click it. |
+
 ## How it works
 
 - It reads the access token Claude Code stores in
@@ -96,6 +116,7 @@ What the display tells you:
 
 ```sh
 gjs -m tests/test_usage.js                # unit tests for parsing and text
+gjs -m tests/test_clawd.js                # unit tests for the Clawd block
 dev/preview_shell.sh /tmp/preview.png     # render it in a throwaway shell
 ```
 

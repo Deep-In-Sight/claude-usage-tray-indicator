@@ -1,0 +1,76 @@
+"""Preview only: a stand-in clawd-link helper with a fixed Status.
+
+Owns org.clawd.Link on the session bus (the preview shell's private one when
+started through PREVIEW_HELPER) so dev/preview_shell.sh can render the Clawd
+block in each state without Bluetooth or a Clawd:
+
+    PREVIEW_HELPER="$HOME/.local/share/clawd-link/venv/bin/python dev/fake_link.py connected" \
+        dev/preview_shell.sh dev/out/clawd-connected.png
+
+States: connected | away | unpaired. PushUsage calls are printed.
+"""
+import asyncio
+import sys
+import time
+
+from dbus_fast import Variant
+from dbus_fast.aio import MessageBus
+from dbus_fast.service import PropertyAccess, ServiceInterface, dbus_property, method, signal
+
+STATES = {
+    "connected": dict(link="connected", battery_pct=82, on_usb=False, last_usage_age_s=120),
+    "away": dict(link="away", battery_pct=78, on_usb=False, last_usage_age_s=-1,
+                 last_seen=int(time.time()) - 25 * 60),
+    "unpaired": dict(link="unpaired", battery_pct=-1, on_usb=False, last_usage_age_s=-1),
+}
+
+
+def status(name):
+    st = STATES[name]
+    return {
+        "link": Variant("s", st["link"]),
+        "last_seen": Variant("x", st.get("last_seen", int(time.time()))),
+        "fw": Variant("s", "1.0.0"), "board": Variant("s", "lowcost"),
+        "mode": Variant("s", "ble"), "power": Variant("s", "awake"),
+        "battery_pct": Variant("i", st["battery_pct"]), "battery_mv": Variant("i", -1),
+        "on_usb": Variant("b", st["on_usb"]), "charging": Variant("b", False),
+        "charged": Variant("b", False), "last_usage_age_s": Variant("i", st["last_usage_age_s"]),
+    }
+
+
+class Fake(ServiceInterface):
+    def __init__(self, name):
+        super().__init__("org.clawd.Link1")
+        self._name = name
+
+    @method()
+    def PushUsage(self, weekly_pct: 'd', weekly_resets: 'x', fable_present: 'b',
+                  fable_pct: 'd', fable_resets: 'x', account: 's', age_s: 'u') -> None:
+        print("PushUsage", weekly_pct, weekly_resets, fable_present, fable_pct, fable_resets,
+              account, age_s, flush=True)
+
+    @method()
+    def Pair(self) -> 's':
+        return "fake helper: no pairing"
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Status(self) -> 'a{sv}':
+        return status(self._name)
+
+    @signal()
+    def StatusChanged(self, st: 'a{sv}') -> 'a{sv}':
+        return st
+
+    @signal()
+    def RefreshRequested(self) -> None:
+        return None
+
+
+async def main():
+    bus = await MessageBus().connect()
+    bus.export("/org/clawd/Link", Fake(sys.argv[1] if len(sys.argv) > 1 else "connected"))
+    await bus.request_name("org.clawd.Link")
+    await asyncio.Event().wait()
+
+
+asyncio.run(main())

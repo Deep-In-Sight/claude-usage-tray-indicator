@@ -33,6 +33,9 @@ mkdir -p "$work/config" "$work/cache" "$work/data/gnome-shell/extensions" "$work
 chmod 700 "$work/run"
 cp -r "$here/../claude-usage@localhost" "$work/data/gnome-shell/extensions/"
 
+# PREVIEW_HELPER: a command started on the preview bus before the shell, e.g.
+# a fake clawd-link helper (dev/fake_link.py) to see the Clawd block states.
+
 # PREVIEW_CACHE_FILE: start the preview with this file as the extension's
 # saved "last successful reply" (to see how old numbers are shown).
 if [ -n "${PREVIEW_CACHE_FILE:-}" ]; then
@@ -65,6 +68,7 @@ if ! env -i HOME="${PREVIEW_HOME:-$HOME}" USER="$USER" LANG="${LANG:-C.UTF-8}" P
     XDG_DATA_DIRS=/usr/share/ubuntu:/usr/share/gnome:/usr/local/share:/usr/share \
     XDG_CURRENT_DESKTOP=ubuntu:GNOME PREVIEW_WAIT="${PREVIEW_WAIT:-5}" \
     PREVIEW_EVAL="${PREVIEW_EVAL:-}" \
+    PREVIEW_HELPER="${PREVIEW_HELPER:-}" \
     /usr/bin/dbus-run-session -- /bin/bash "$here/preview_session.sh" "$out" "$state" \
     2> "$work/session.err"; then
     tail -40 "$work/session.err" >&2
