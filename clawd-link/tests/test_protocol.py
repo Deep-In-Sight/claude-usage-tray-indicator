@@ -33,7 +33,7 @@ def usage_from_vector(v):
 
 class ProtocolTests(unittest.TestCase):
     def test_uuids(self):
-        self.assertEqual(set(p.UUIDS), {"service", "usage", "status", "request", "time"})
+        self.assertEqual(set(p.UUIDS), {"service", "usage", "status", "request", "time", "frame"})
         self.assertEqual(p.UUIDS["service"], SPEC["service"])
         for k, c in SPEC["characteristics"].items():
             self.assertEqual(p.UUIDS[k], c["uuid"])
@@ -117,6 +117,19 @@ class ProtocolTests(unittest.TestCase):
 
     def test_encode_time(self):
         self.assertEqual(p.encode_time(0x01020304), bytes([4, 3, 2, 1]))
+
+    def test_frame_characteristic(self):
+        self.assertEqual(p.UUIDS["frame"], "c1a0d005-7c1e-4b8a-9f2d-3a6e5c4b2a10")
+        self.assertEqual(SPEC["characteristics"]["frame"]["len"], p.FRAME_LEN)
+        self.assertEqual(SPEC["characteristics"]["frame"]["dir"], "read+notify")
+
+    def test_decode_frame(self):
+        raw = bytes(range(66))
+        self.assertEqual(p.decode_frame(raw), raw)
+        for bad in (b"", raw[:65], raw + b"\0"):
+            with self.subTest(n=len(bad)):
+                with self.assertRaises(ValueError):
+                    p.decode_frame(bad)
 
     def test_is_refresh_request(self):
         self.assertTrue(p.is_refresh_request(b"\x01"))

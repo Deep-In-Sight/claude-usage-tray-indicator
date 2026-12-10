@@ -27,6 +27,7 @@ class FakeLink:
         self.status = {"link": "away", "last_seen": None}
         self.pushed = []
         self.pair_result = "ok"
+        self.frame = b""
 
     async def push_usage(self, u, measured_at):
         self.pushed.append((u, measured_at))
@@ -109,6 +110,29 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.05)
         self.svc.on_refresh()
         self.assertTrue(await asyncio.wait_for(got, 5))
+
+    async def test_frame_property_empty_when_unknown(self):
+        self.assertEqual(bytes(await self.iface.get_frame()), b"")
+        del self.link.frame             # a link without the attribute (old helper object)
+        self.assertEqual(bytes(await self.iface.get_frame()), b"")
+
+    async def test_frame_property_and_signal(self):
+        got = asyncio.get_running_loop().create_future()
+        self.iface.on_frame_changed(lambda f: got.done() or got.set_result(f))
+        await asyncio.sleep(0.05)
+        frame = bytes(range(66))
+        self.link.frame = frame
+        self.svc.on_frame(frame)
+        self.assertEqual(bytes(await asyncio.wait_for(got, 5)), frame)
+        self.assertEqual(bytes(await self.iface.get_frame()), frame)
+        self.assertEqual(len(await self.iface.get_frame()), 66)
+
+    async def test_frame_empty_signal_on_disconnect(self):
+        got = asyncio.get_running_loop().create_future()
+        self.iface.on_frame_changed(lambda f: got.done() or got.set_result(f))
+        await asyncio.sleep(0.05)
+        self.svc.on_frame(b"")
+        self.assertEqual(bytes(await asyncio.wait_for(got, 5)), b"")
 
     async def test_pair_returns_text(self):
         self.assertEqual(await self.iface.call_pair(), "ok")

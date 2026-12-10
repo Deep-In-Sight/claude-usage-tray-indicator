@@ -14,6 +14,9 @@ from clawd_link.link import AuthError, Link, LinkError  # noqa: E402
 U = protocol.Usage(42.0, 1000, True, 10.0, 2000, "ok", 0)
 S = protocol.Status("1.2.3", "xiao-dev", "ble", "awake", 80, 3900, True, False, False, 5)
 
+FRAME = bytes(range(66))
+FRAME2 = bytes(reversed(range(66)))
+
 
 async def settle():
     for _ in range(50):
@@ -28,8 +31,9 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         self.sleep = FakeSleep()
         self.changes = []
         self.refreshes = 0
+        self.frames = []
         self.link = Link(self.t, self.clock, self.changes.append, self._refresh,
-                         sleep=self.sleep)
+                         sleep=self.sleep, on_frame=self.frames.append)
         self.task = None
 
     def _refresh(self):
@@ -276,6 +280,59 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
             pass
         self.task = None
         self.assertFalse(self.t.connected)
+
+    # ---- frame characteristic ---------------------------------------------
+    async def test_frame_read_once_on_connect(self):
+        self.t.frame_bytes = FRAME
+        await self.start()
+        self.assertEqual(self.link.frame, FRAME)
+        self.assertEqual(self.frames, [FRAME])
+
+    async def test_frame_notify_updates_and_signals_only_on_change(self):
+        await self.start()
+        self.assertEqual(self.link.frame, b"")
+        self.t.notify("frame", FRAME)
+        self.t.notify("frame", FRAME)
+        self.t.notify("frame", FRAME2)
+        self.assertEqual(self.frames, [FRAME, FRAME2])
+        self.assertEqual(self.link.frame, FRAME2)
+
+    async def test_bad_frame_notify_is_ignored(self):
+        await self.start()
+        self.t.notify("frame", FRAME)
+        self.t.notify("frame", FRAME[:10])
+        self.assertEqual(self.link.frame, FRAME)
+        self.assertEqual(self.frames, [FRAME])
+
+    async def test_missing_characteristic_keeps_frame_empty_and_status_normal(self):
+        self.t.frame_bytes = None       # old firmware
+        await self.start()
+        self.assertEqual(self.link.status["link"], "connected")
+        self.assertEqual(self.link.status["battery_pct"], 80)
+        self.assertEqual(self.link.frame, b"")
+        self.assertEqual(self.frames, [])
+
+    async def test_frame_cleared_when_connection_drops(self):
+        self.t.frame_bytes = FRAME
+        await self.start()
+        self.t.write_error = LinkError("gone")
+        await self.link.push_usage(U, 100.0)
+        self.assertEqual(self.link.status["link"], "away")
+        self.assertEqual(self.link.frame, b"")
+        self.assertEqual(self.frames, [FRAME, b""])
+
+    async def test_frame_cleared_on_pause(self):
+        self.t.frame_bytes = FRAME
+        await self.start()
+        await self.link.pause()
+        self.assertEqual(self.link.frame, b"")
+        self.assertEqual(self.frames[-1], b"")
+
+    async def test_frame_notify_ignored_while_not_connected(self):
+        await self.link.pause()
+        self.t.notify("frame", FRAME)
+        self.assertEqual(self.link.frame, b"")
+
 
 if __name__ == "__main__":
     unittest.main()

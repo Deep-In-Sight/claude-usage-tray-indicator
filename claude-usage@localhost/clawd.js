@@ -2,7 +2,7 @@
 // the PushUsage arguments for the clawd-link helper. No gi imports here, so
 // tests/test_clawd.js can exercise this with plain gjs.
 
-import {SIGN_IN_EXPIRED, formatAge, formatClock} from './usage.js';
+import {SIGN_IN_EXPIRED, formatAge, formatClock, formatPercent, formatReset} from './usage.js';
 
 const REFRESH_GAP_MS = 60000;   // Clawd's tap fetches only if the last fetch is this old
 
@@ -83,6 +83,120 @@ function stateText(s) {
     const power = (s.power || 'awake').replace(/_/g, ' ');
     const mode = s.mode === 'standalone' ? 'standalone' : 'BLE';
     return `${power} · ${mode} mode`;
+}
+
+/** One usage line under the Clawd figure: 'All models 45% · resets Mon 09:00' as parts. */
+function usageLine(name, limit, now) {
+    // formatReset reads 'Resets Mon 09:00 · in 3d 2h'; this line keeps only the first part.
+    const reset = formatReset(limit.resetsAt, now).split(' · in ')[0];
+    return {
+        name, percent: formatPercent(limit.percent),
+        reset: reset.charAt(0).toLowerCase() + reset.slice(1),
+    };
+}
+
+/** The two usage lines; the Fable line is omitted when there is no such limit. */
+export function usageLines(limits, now = new Date()) {
+    if (!limits || limits.weekly.percent === null)
+        return [];
+    const lines = [usageLine('All models', limits.weekly, now)];
+    if (limits.scoped.percent !== null)
+        lines.push(usageLine(limits.scoped.label, limits.scoped, now));
+    return lines;
+}
+
+/**
+ * Which parts of the card show. Clawd connected: the weekly header row stays,
+ * the per-limit bars go and the numbers move to the Clawd section's usage
+ * lines. Any other state (asleep, not paired, helper not running), or no
+ * numbers yet: the weekly bars show as usual and there are no usage lines.
+ */
+export function cardLayout(status, limits, now = new Date()) {
+    const lines = status?.link === 'connected' ? usageLines(limits, now) : [];
+    return {weeklyBars: lines.length === 0, usageLines: lines};
+}
+
+// -- The big Clawd mirror -------------------------------------------------------
+
+export const FRAME_LEN = 66;        // 22 x RGB: eye_l, eye_r, top 1-10, bottom 1-10
+const BODY_OPACITY = {connected: 1, asleep: 0.45, unpaired: 0.25};
+
+/**
+ * Display colours from a LED frame (66 bytes, as Clawd sends it, after its own
+ * brightness scaling). Everything is scaled so that the brightest channel
+ * value seen so far (`peak`, carry it over between frames) shows at full
+ * strength; ratios are kept, so a 40 % partial segment still looks 40 %.
+ * Returns {leds, peak}: 22 entries, [r, g, b] (0-255) or null for an LED that
+ * is off; an empty or malformed frame gives all null.
+ */
+export function normaliseFrame(frame, peak = 0) {
+    const off = {leds: Array(22).fill(null), peak};
+    if (!frame || frame.length !== FRAME_LEN)
+        return off;
+    let top = peak;
+    for (let i = 0; i < FRAME_LEN; i++)
+        top = Math.max(top, frame[i]);
+    if (top === 0)
+        return {leds: off.leds, peak: 0};
+    const leds = [];
+    for (let i = 0; i < 22; i++) {
+        const rgb = [0, 1, 2].map(c => Math.round(frame[i * 3 + c] * 255 / top));
+        leds.push(rgb[0] + rgb[1] + rgb[2] === 0 ? null : rgb);
+    }
+    return {leds, peak: top};
+}
+
+/** How the figure looks for a Clawd block: body opacity by link state. */
+export function figureBody(status) {
+    if (!status)
+        return BODY_OPACITY.unpaired;
+    if (status.link === 'connected')
+        return BODY_OPACITY.connected;
+    return status.link === 'unpaired' ? BODY_OPACITY.unpaired : BODY_OPACITY.asleep;
+}
+
+export const FIGURE_SIZE = {w: 96, h: 72};      // drawing units; the widget scales it
+
+/**
+ * The figure as a list of filled rounded rectangles in drawing units (96 x 72),
+ * painted in order. `leds`: 22 entries from normaliseFrame (all null = LEDs
+ * off); `body`: opacity of the body, 0-1. Proportions as in clawd.svg and the
+ * approved mockup: body, two arms, four legs, two eye windows and a dark chest
+ * frame holding the two 10-segment bars. No outline.
+ */
+export function figureShapes(leds, body) {
+    const shapes = [];
+    const rect = (kind, x, y, w, h, r, color) => shapes.push({kind, x, y, w, h, r, color});
+    const terra = [217, 119, 87, body];
+    rect('body', 10, 0, 76, 56, 2, terra);
+    rect('arm_l', 0, 18, 10, 16, 0, terra);
+    rect('arm_r', 86, 18, 10, 16, 0, terra);
+    for (const x of [14, 30, 58, 74])
+        rect('leg', x, 56, 8, 16, 0, terra);
+    ['eye_l', 'eye_r'].forEach((kind, i) => {
+        const x = i === 0 ? 26 : 62;
+        const c = leds[i];
+        if (c) {
+            rect(`${kind}_glow`, x - 2, 4, 12, 16, 3, [...c, 0.35]);
+            rect(kind, x, 6, 8, 12, 1, [...c, 1]);
+        } else {
+            rect(kind, x, 6, 8, 12, 1, [28, 20, 16, body]);
+        }
+    });
+    rect('chest', 16, 24, 64, 27, 2, [31, 26, 24, Math.max(body, 0.6)]);
+    [['top', 27, 2], ['bottom', 39, 12]].forEach(([name, y, first]) => {
+        for (let i = 0; i < 10; i++) {
+            const x = Math.round((18.5 + i * 6.05) * 100) / 100;
+            const c = leds[first + i];
+            rect(`${name}_${i + 1}_bg`, x, y, 5.1, 9, 1, [58, 46, 42, 1]);
+            if (!c)
+                continue;
+            if (Math.max(...c) >= 153)
+                rect(`${name}_${i + 1}_glow`, x - 1, y - 1, 7.1, 11, 2, [...c, 0.18]);
+            rect(`${name}_${i + 1}`, x, y, 5.1, 9, 1, [...c, 1]);
+        }
+    });
+    return shapes;
 }
 
 /**

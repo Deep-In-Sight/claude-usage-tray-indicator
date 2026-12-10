@@ -23,7 +23,8 @@ async def amain() -> int:
 
     bus = await MessageBus().connect()
     svc = ClawdLinkService(clock=time.time)
-    link = Link(BleakTransport(), time.time, svc.on_change, svc.on_refresh)
+    link = Link(BleakTransport(), time.time, svc.on_change, svc.on_refresh,
+                on_frame=svc.on_frame)
     svc.attach(link)
     await svc.start(bus)
     await session_watch.watch(bus, link.pause, link.resume)

@@ -47,6 +47,7 @@ class FakeTransport:
         self.pair_error = None
         self.cb = None
         self.find_error = None         # raised by find() once
+        self.frame_bytes = None        # None = firmware without a frame characteristic
         self.keep_bond = False         # remove_bond does not clear (stale cache)
 
     async def find(self):
@@ -77,6 +78,9 @@ class FakeTransport:
 
     async def read_status(self):
         return self.status_bytes
+
+    async def read_frame(self):
+        return self.frame_bytes
 
     def on_notify(self, cb):
         self.cb = cb

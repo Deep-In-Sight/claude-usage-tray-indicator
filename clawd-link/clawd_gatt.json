@@ -6,7 +6,8 @@
     "usage":   {"uuid": "c1a0d001-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "write", "len": 18},
     "status":  {"uuid": "c1a0d002-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "read+notify", "len": 15},
     "request": {"uuid": "c1a0d003-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "notify", "len": 1},
-    "time":    {"uuid": "c1a0d004-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "write", "len": 4}
+    "time":    {"uuid": "c1a0d004-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "write", "len": 4},
+    "frame":   {"uuid": "c1a0d005-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "read+notify", "len": 66}
   },
   "standard": {
     "battery_service": "0x180F",
@@ -34,7 +35,8 @@
       {"off": 11, "len": 4, "name": "last_usage_age_s", "note": "0xFFFFFFFF = never"}
     ],
     "request": "1 byte: 1 = please refresh",
-    "time": "u32 unix seconds"
+    "time": "u32 unix seconds",
+    "frame": "66 bytes: 22 x RGB, chain order eye_l, eye_r, top 1-10, bottom 1-10 (segment 1 = leftmost), values after brightness scaling; notified on change, at most ~5 per second"
   },
   "vectors": [
     {

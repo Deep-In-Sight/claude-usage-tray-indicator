@@ -35,7 +35,10 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {
     SIGN_IN_EXPIRED, barFraction, formatPercent, formatReset, formatUpdated, levelOf, parseLimits,
 } from './usage.js';
-import {clawdBlock, linkDot, shouldFetchOnRequest, usageArgs} from './clawd.js';
+import {
+    FIGURE_SIZE, cardLayout, clawdBlock, figureBody, figureShapes, linkDot, normaliseFrame,
+    shouldFetchOnRequest, usageArgs,
+} from './clawd.js';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 // Background refresh. The endpoint is rate limited per account, measured at
@@ -48,7 +51,7 @@ const BACKOFF_SECONDS = 120;        // after a 429: 2, 4, 8, then 10 minutes
 const MAX_BACKOFF_SECONDS = 600;
 const MIN_QUERY_GAP_MS = 10000;     // opening the card again this soon does not re-query
 const STALE_AFTER_SECONDS = 900;    // flag the panel number once it is this old
-const BAR_WIDTH = 300;
+const BAR_WIDTH = 320;
 const DIM_OPACITY = 150;            // secondary text, works on light and dark themes
 
 // Ring colours on the top bar, by level.
@@ -68,6 +71,8 @@ const CREDENTIALS_SUFFIX = '.credentials.json';
 const CLAWD_NAME = 'org.clawd.Link';
 const CLAWD_PATH = '/org/clawd/Link';
 const CLAWD_IFACE = 'org.clawd.Link1';
+const FIGURE_WIDTH = 80;            // big Clawd, 96 x 72 drawing units scaled to this (3 text rows tall)
+const FIGURE_HEIGHT = 60;
 const PAIR_TIMEOUT_MS = 150000;     // Pair() scans and bonds: well over the 25 s default
 
 function isCancelled(error) {
@@ -135,7 +140,6 @@ class UsageIndicator extends PanelMenu.Button {
         // -- popup card
         const card = new St.BoxLayout({vertical: true, style_class: 'claude-usage-card'});
         const header = new St.BoxLayout({style_class: 'claude-usage-header'});
-        header.add_child(new St.Icon({gicon: robot, icon_size: 24}));
         this._title = new St.Label({
             text: 'Weekly usage',
             style_class: 'claude-usage-title',
@@ -168,18 +172,33 @@ class UsageIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._clawdBox = new St.BoxLayout({vertical: true, style_class: 'claude-usage-clawd',
             width: BAR_WIDTH + 24});     // as wide as the card: long hints wrap, never widen the menu
+        // Figure on the left, status pill and info rows on its right.
+        const clawdTop = new St.BoxLayout({style_class: 'claude-usage-clawd-top'});
+        this._figure = new St.DrawingArea({
+            style_class: 'claude-usage-figure', width: FIGURE_WIDTH, height: FIGURE_HEIGHT,
+            y_align: Clutter.ActorAlign.START,
+        });
+        this._figure.connect('repaint', area => this._drawFigure(area));
+        clawdTop.add_child(this._figure);
+        const clawdInfo = new St.BoxLayout({vertical: true, x_expand: true,
+            style_class: 'claude-usage-clawd-info'});
+        clawdTop.add_child(clawdInfo);
+        this._clawdBox.add_child(clawdTop);
         const clawdHead = new St.BoxLayout({style_class: 'claude-usage-clawd-head'});
         this._clawdTitle = new St.Label({style_class: 'claude-usage-name', y_align: Clutter.ActorAlign.CENTER});
         clawdHead.add_child(this._clawdTitle);
         this._clawdPill = new St.Label({style_class: 'claude-usage-pill', y_align: Clutter.ActorAlign.CENTER});
         clawdHead.add_child(this._clawdPill);
-        this._clawdBox.add_child(clawdHead);
+        clawdInfo.add_child(clawdHead);
         this._clawdRows = new St.BoxLayout({vertical: true, style_class: 'claude-usage-clawd-rows'});
-        this._clawdBox.add_child(this._clawdRows);
+        clawdInfo.add_child(this._clawdRows);
         this._clawdLines = new St.Label({style_class: 'claude-usage-small claude-usage-clawd-hint',
             opacity: DIM_OPACITY});
         this._clawdLines.clutter_text.line_wrap = true;
-        this._clawdBox.add_child(this._clawdLines);
+        clawdInfo.add_child(this._clawdLines);
+        // Usage lines (Clawd connected): 'All models  45% · resets Mon 09:00'.
+        this._usageBox = new St.BoxLayout({vertical: true, style_class: 'claude-usage-clawd-usage'});
+        this._clawdBox.add_child(this._usageBox);
         this.menu.box.add_child(this._clawdBox);
         this._pairItem = new PopupMenu.PopupMenuItem('Pair Clawd…');
         this._pairItem.connect('activate', () => this._clawdPair());
@@ -188,6 +207,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._clawdNote = null;     // reply of the last Pair() call
         this._clawdProxy = null;
         this._clawdSignals = [];
+        this._frame = null;         // latest LED frame (Uint8Array of 66), null when unknown
+        this._framePeak = 0;        // brightest channel value seen, for display normalisation
+        this._leds = Array(22).fill(null);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._accountMenu = new PopupMenu.PopupSubMenuMenuItem('Account');
@@ -235,6 +257,8 @@ class UsageIndicator extends PanelMenu.Button {
                             if (name === 'StatusChanged') {
                                 this._clawdStatus = params.recursiveUnpack()[0];
                                 this._render();
+                            } else if (name === 'FrameChanged') {
+                                this._setFrame(params.recursiveUnpack()[0]);
                             } else if (name === 'RefreshRequested' &&
                                        shouldFetchOnRequest(this._lastQuery, Date.now(), this._retryAt)) {
                                 this._query();
@@ -268,7 +292,48 @@ class UsageIndicator extends PanelMenu.Button {
         this._clawdStatus = status;
         if (!status)
             this._clawdNote = null;
+        // Frame: empty when unknown or disconnected (also with old firmware).
+        const frame = proxy?.g_name_owner ? proxy.get_cached_property('Frame') : null;
+        this._setFrame(frame ? frame.recursiveUnpack() : null, false);
         this._render();
+    }
+
+    /** Take a new LED frame (66 bytes, empty/null = none) and redraw the figure. */
+    _setFrame(frame, redraw = true) {
+        const usable = frame && frame.length === 66 ? frame : null;
+        if (!usable)
+            this._framePeak = 0;
+        const {leds, peak} = normaliseFrame(usable, this._framePeak);
+        this._frame = usable;
+        this._framePeak = peak;
+        this._leds = leds;
+        if (redraw)
+            this._figure.queue_repaint();
+    }
+
+    _drawFigure(area) {
+        const cr = area.get_context();
+        const [w, h] = area.get_surface_size();
+        cr.scale(w / FIGURE_SIZE.w, h / FIGURE_SIZE.h);
+        // LEDs only mean something while Clawd is connected.
+        const leds = this._clawdStatus?.link === 'connected' ? this._leds : Array(22).fill(null);
+        for (const s of figureShapes(leds, figureBody(this._clawdStatus))) {
+            const [r, g, b, a] = s.color;
+            cr.setSourceRGBA(r / 255, g / 255, b / 255, a);
+            if (s.r > 0) {
+                const x1 = s.x + s.w, y1 = s.y + s.h;
+                cr.newSubPath();
+                cr.arc(x1 - s.r, s.y + s.r, s.r, -Math.PI / 2, 0);
+                cr.arc(x1 - s.r, y1 - s.r, s.r, 0, Math.PI / 2);
+                cr.arc(s.x + s.r, y1 - s.r, s.r, Math.PI / 2, Math.PI);
+                cr.arc(s.x + s.r, s.y + s.r, s.r, Math.PI, 3 * Math.PI / 2);
+                cr.closePath();
+            } else {
+                cr.rectangle(s.x, s.y, s.w, s.h);
+            }
+            cr.fill();
+        }
+        cr.$dispose();
     }
 
     /** Send the numbers on screen to Clawd (no-op without the helper or numbers). */
@@ -311,8 +376,19 @@ class UsageIndicator extends PanelMenu.Button {
             });
     }
 
-    _renderClawd() {
-        const block = clawdBlock(this._clawdStatus, new Date());
+    _renderClawd(layout, now) {
+        const block = clawdBlock(this._clawdStatus, now);
+        this._usageBox.destroy_all_children();
+        this._usageBox.visible = layout.usageLines.length > 0;
+        for (const u of layout.usageLines) {
+            const row = new St.BoxLayout({style_class: 'claude-usage-clawd-row'});
+            row.add_child(new St.Label({text: u.name, style_class: 'claude-usage-clawd-key claude-usage-clawd-usage-key',
+                opacity: DIM_OPACITY, y_align: Clutter.ActorAlign.CENTER}));
+            row.add_child(new St.Label({text: u.percent, style_class: 'claude-usage-percent',
+                y_align: Clutter.ActorAlign.CENTER}));
+            row.add_child(new St.Label({text: `· ${u.reset}`, y_align: Clutter.ActorAlign.CENTER}));
+            this._usageBox.add_child(row);
+        }
         const hint = [block.hint];
         if (this._clawdNote && this._clawdStatus?.link !== 'connected')
             hint.push(this._clawdNote);
@@ -339,6 +415,7 @@ class UsageIndicator extends PanelMenu.Button {
         const lines = hint.filter(l => l);
         this._clawdLines.text = lines.join('\n');
         this._clawdLines.visible = lines.length > 0;
+        this._figure.queue_repaint();
         this._pairItem.visible = block.showPair;
         const dot = linkDot(this._clawdStatus);
         this._dot.visible = dot !== null;
@@ -367,7 +444,7 @@ class UsageIndicator extends PanelMenu.Button {
         row.add_child(track);
         row.add_child(reset);
         card.add_child(row);
-        return {name, percent, fill, reset, width: 0};
+        return {box: row, name, percent, fill, reset, width: 0};
     }
 
     // Quit switches the extension off. It stays off, also across restarts,
@@ -686,8 +763,12 @@ class UsageIndicator extends PanelMenu.Button {
         this._label.text = formatPercent(weekly.percent) + (stale ? ' ⚠' : '');
         this._ring.queue_repaint();
 
+        // Clawd connected: the header stays, the bars give way to the usage lines.
+        const layout = cardLayout(this._clawdStatus, this._limits, now);
+
         [weekly, scoped].forEach((limit, i) => {
             const row = this._rows[i];
+            row.box.visible = layout.weeklyBars;
             row.name.text = limit.label;
             row.percent.text = limit.percent === null ? 'no data' : formatPercent(limit.percent);
             row.reset.text = formatReset(limit.resetsAt, now);
@@ -720,10 +801,9 @@ class UsageIndicator extends PanelMenu.Button {
             this._updated.text = formatUpdated(new Date(this._lastOk * 1000), now);
         else
             this._updated.text = this._querying ? 'Loading…' : 'No data yet';
-        this._title.text = this._account ? `Weekly usage · ${this._account}` : 'Weekly usage';
-        this._note.text = this._error ?? '';
+                this._note.text = this._error ?? '';
         this._note.visible = this._error !== null;
-        this._clawdGuard(() => this._renderClawd());
+        this._clawdGuard(() => this._renderClawd(layout, now));
     }
 
     _growBars() {

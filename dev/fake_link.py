@@ -8,8 +8,12 @@ block in each state without Bluetooth or a Clawd:
         dev/preview_shell.sh dev/out/clawd-connected.png
 
 States: connected | away | unpaired. PushUsage calls are printed.
+The connected state serves a sample LED frame (45 % / 9 % used, white eyes, dim
+desk brightness) through the Frame property; set FAKE_NO_FRAME=1 to behave like
+old firmware without the characteristic (Frame stays empty).
 """
 import asyncio
+import os
 import sys
 import time
 
@@ -23,6 +27,18 @@ STATES = {
                  last_seen=int(time.time()) - 25 * 60),
     "unpaired": dict(link="unpaired", battery_pct=-1, on_usb=False, last_usage_age_s=-1),
 }
+
+
+def sample_frame():
+    """66 bytes: white eyes, top bar 45 % (4 full + 5th at 50 %), bottom bar 9 %
+    (1st segment at 90 %), all scaled to a low desk brightness (max channel 24)."""
+    green, white, scale = (87, 227, 137), (255, 255, 255), 24 / 255
+    leds = [white, white]
+    for level in [1, 1, 1, 1, 0.5] + [0] * 5:
+        leds.append(tuple(c * level for c in green))
+    for level in [0.9] + [0] * 9:
+        leds.append(tuple(c * level for c in green))
+    return bytes(int(c * scale + 0.5) for led in leds for c in led)
 
 
 def status(name):
@@ -56,6 +72,16 @@ class Fake(ServiceInterface):
     @dbus_property(access=PropertyAccess.READ)
     def Status(self) -> 'a{sv}':
         return status(self._name)
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Frame(self) -> 'ay':
+        if self._name != "connected" or os.environ.get("FAKE_NO_FRAME"):
+            return b""
+        return sample_frame()
+
+    @signal()
+    def FrameChanged(self, frame: 'ay') -> 'ay':
+        return frame
 
     @signal()
     def StatusChanged(self, st: 'a{sv}') -> 'a{sv}':

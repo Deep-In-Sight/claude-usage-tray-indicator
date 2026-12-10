@@ -28,12 +28,15 @@ class LinkError(Exception):
 class Link:
     def __init__(self, transport, clock: Callable[[], float],
                  on_change: Callable[[dict], None], on_refresh: Callable[[], None],
-                 sleep: Callable[[float], Awaitable] = asyncio.sleep):
+                 sleep: Callable[[float], Awaitable] = asyncio.sleep,
+                 on_frame: Optional[Callable[[bytes], None]] = None):
         self._t = transport
         self._clock = clock
         self._on_change = on_change
         self._on_refresh = on_refresh
         self._sleep = sleep
+        self._on_frame = on_frame
+        self.frame: bytes = b""                  # latest LED frame, empty when unknown
         self.status: dict = {"link": "unpaired", "last_seen": None}
         self._cache: Optional[tuple] = None      # (Usage, measured_at)
         self._lock = asyncio.Lock()
@@ -55,7 +58,24 @@ class Link:
     def _set_link(self, state: str):
         if self.status.get("link") != state:
             self.status["link"] = state
+            if state != "connected":
+                self._set_frame(b"")
             self._emit()
+
+    def _set_frame(self, frame: bytes):
+        if frame != self.frame:
+            self.frame = frame
+            if self._on_frame is not None:
+                self._on_frame(frame)
+
+    def _apply_frame(self, raw: Optional[bytes]):
+        """raw None = the firmware has no frame characteristic (old firmware)."""
+        if raw is None:
+            return
+        try:
+            self._set_frame(protocol.decode_frame(raw))
+        except ValueError:
+            pass
 
     def _seen(self):
         self.status["last_seen"] = self._clock()
@@ -73,6 +93,9 @@ class Link:
     def _notify(self, char: str, data: bytes):
         if char == "status":
             self._apply_status(data)
+        elif char == "frame":
+            if self.status.get("link") == "connected":
+                self._apply_frame(data)
         elif char == "request":
             if protocol.is_refresh_request(data):
                 self._on_refresh()
@@ -246,12 +269,14 @@ class Link:
                 if self._cache is not None:
                     await self._t.write("usage", protocol.encode_usage(self._usage_with_age()))
                 raw = await self._t.read_status()
+                frame = await self._t.read_frame()
             except Exception as e:
                 await self._fail(e)
                 return False
             self._seen()
             self.status["link"] = "connected"
             self._apply_status(raw) or self._emit()
+            self._apply_frame(frame)
             return True
 
     async def _watch(self):

@@ -62,6 +62,14 @@ class _Interface(ServiceInterface):
     def Status(self) -> 'a{sv}':
         return status_to_variants(self._svc.current_status())
 
+    @dbus_property(access=PropertyAccess.READ)
+    def Frame(self) -> 'ay':
+        return self._svc.current_frame()
+
+    @signal()
+    def FrameChanged(self, frame: 'ay') -> 'ay':
+        return frame
+
     @signal()
     def StatusChanged(self, status: 'a{sv}') -> 'a{sv}':
         return status
@@ -97,6 +105,15 @@ class ClawdLinkService:
         except Exception:
             log.exception("emitting StatusChanged failed")
 
+    def on_frame(self, frame: bytes) -> None:
+        if not self._started:
+            return
+        try:
+            self._iface.FrameChanged(bytes(frame))
+            self._iface.emit_properties_changed({"Frame": bytes(frame)})
+        except Exception:
+            log.exception("emitting FrameChanged failed")
+
     def on_refresh(self) -> None:
         if not self._started:
             return
@@ -108,6 +125,10 @@ class ClawdLinkService:
     # ---- called from D-Bus --------------------------------------------------
     def current_status(self) -> dict:
         return self._link.status if self._link is not None else {"link": "unpaired"}
+
+    def current_frame(self) -> bytes:
+        """66 bytes while connected to firmware that sends frames, else empty."""
+        return bytes(getattr(self._link, "frame", b"") or b"")
 
     async def push_usage(self, weekly_pct, weekly_resets, fable_present,
                          fable_pct, fable_resets, account, age_s) -> None:

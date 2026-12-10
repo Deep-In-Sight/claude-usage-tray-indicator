@@ -3,7 +3,8 @@
 // Run from the repo:  gjs -m tests/test_clawd.js
 
 import {
-    accountStateOf, clawdBlock, linkDot, shouldFetchOnRequest, usageArgs,
+    FRAME_LEN, accountStateOf, cardLayout, clawdBlock, figureBody, figureShapes, linkDot,
+    normaliseFrame, shouldFetchOnRequest, usageArgs, usageLines,
 } from '../claude-usage@localhost/clawd.js';
 import {SIGN_IN_EXPIRED, parseLimits} from '../claude-usage@localhost/usage.js';
 import {SAMPLE, equal, report} from './fixtures.js';
@@ -118,6 +119,112 @@ const st = extra => ({...base, ...extra});
     equal(shouldFetchOnRequest(0, 300000, 300000), true, 'tap once back-off is over');
     equal(shouldFetchOnRequest(250000, 300000, 300000), false, 'back-off over but last fetch under 60 s ago');
     equal(shouldFetchOnRequest(0, 120000, 0), true, 'no back-off');
+}
+
+// -- card layout per state
+{
+    const limits = parseLimits({
+        limits: [
+            {kind: 'weekly_all', percent: 45, resets_at: '2026-12-14T09:00:00+00:00'},
+            {kind: 'weekly_scoped', percent: 9, resets_at: '2026-12-14T09:00:00+00:00',
+                scope: {model: {id: null, display_name: 'Fable'}, surface: null}},
+        ],
+    });
+    const lines = usageLines(limits, now);
+    equal(lines.map(l => [l.name, l.percent]), [['All models', '45%'], ['Fable', '9%']], 'usage line names');
+    const mon = limits.weekly.resetsAt;
+    const when = `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][mon.getDay()]} ` +
+        `${String(mon.getHours()).padStart(2, '0')}:${String(mon.getMinutes()).padStart(2, '0')}`;
+    equal(lines[0].reset, `resets ${when}`, 'reset text like the rows, without the countdown');
+
+    const conn = cardLayout(st({}), limits, now);
+    equal(conn.weeklyBars, false, 'connected: bars hidden');
+    equal(conn.usageLines.length, 2, 'connected: two usage lines');
+    for (const link of ['away', 'connecting', 'paused', 'pairing', 'unpaired']) {
+        const l = cardLayout(st({link}), limits, now);
+        equal([l.weeklyBars, l.usageLines], [true, []], `${link}: bars shown, no usage lines`);
+    }
+    equal(cardLayout(null, limits, now).weeklyBars, true, 'helper not running: bars shown');
+    const noFable = usageLines(parseLimits({seven_day: SAMPLE.seven_day, limits: [SAMPLE.limits[0]]}), now);
+    equal(noFable.map(l => l.name), ['All models'], 'no Fable limit: Fable line omitted');
+    equal(cardLayout(st({}), parseLimits({}), now), {weeklyBars: true, usageLines: []},
+        'connected but no numbers yet: bars (loading) stay');
+}
+
+// -- header: no Clawd icon, no alias (extension.js source; the shell cannot load here)
+{
+    const src = new TextDecoder().decode(imports.gi.GLib.file_get_contents(
+        'claude-usage@localhost/extension.js')[1]);
+    const header = src.slice(src.indexOf('const header ='), src.indexOf('card.add_child(header)'));
+    equal(header.includes('St.Icon'), false, 'header has no icon');
+    equal(src.includes('Weekly usage · '), false, 'header has no account alias');
+    equal(header.includes("text: 'Weekly usage'"), true, 'header keeps the title');
+    equal(header.includes('this._updated'), true, 'header keeps Updated');
+}
+
+// -- frame normalisation
+{
+    const frame = new Uint8Array(FRAME_LEN);
+    frame.set([20, 20, 20], 0);             // eye_l (white at low brightness)
+    frame.set([20, 20, 20], 3);             // eye_r
+    frame.set([0, 10, 0], 6);               // top 1: green at 50 % of the eye level
+    frame.set([0, 4, 0], 9);                // top 2: 20 %
+    frame.set([8, 0, 0], 3 * 12);           // bottom 1: red at 40 %
+    const {leds, peak} = normaliseFrame(frame);
+    equal(peak, 20, 'peak is the brightest channel');
+    equal(leds.length, 22, '22 LEDs');
+    equal(leds[0], [255, 255, 255], 'eye_l scaled to full');
+    equal(leds[1], [255, 255, 255], 'eye_r scaled to full');
+    equal(leds[2], [0, 128, 0], 'half-strength segment keeps its ratio');
+    equal(leds[3], [0, 51, 0], '20 % segment keeps its ratio');
+    equal(leds[4], null, 'unlit segment is off');
+    equal(leds[12], [102, 0, 0], '40 % segment still looks 40 %');
+    equal(leds[21], null, 'last LED off');
+    equal(normaliseFrame(new Uint8Array(FRAME_LEN)).leds.every(l => l === null), true, 'all zero: all off');
+    equal(normaliseFrame(null).leds.every(l => l === null), true, 'no frame: all off');
+    equal(normaliseFrame(new Uint8Array(10)).leds.every(l => l === null), true, 'short frame: all off');
+    // A carried-over peak keeps a later, dimmer frame dim instead of blowing it up.
+    const dim = new Uint8Array(FRAME_LEN);
+    dim.set([0, 5, 0], 6);
+    equal(normaliseFrame(dim, 20).leds[2], [0, 64, 0], 'peak carried over');
+    equal(normaliseFrame(dim).leds[2], [0, 255, 0], 'no carried peak: scaled to full');
+}
+
+// -- figure shapes
+{
+    const off = Array(22).fill(null);
+    const shapes = figureShapes(off, 0.45);
+    const byKind = k => shapes.find(s => s.kind === k);
+    equal(shapes.filter(s => s.kind.endsWith('_bg')).length, 20, '20 chest segments');
+    equal(shapes.some(s => s.kind.endsWith('_glow')), false, 'LEDs off: no glow');
+    equal(byKind('body').color, [217, 119, 87, 0.45], 'dimmed body');
+    equal([byKind('body').x, byKind('body').y, byKind('body').w, byKind('body').h], [10, 0, 76, 56], 'body shape');
+    equal(shapes.filter(s => s.kind === 'leg').length, 4, 'four legs');
+    equal(shapes.some(s => s.kind === 'outline' || s.kind.includes('dash')), false, 'no outline around the figure');
+    equal(byKind('eye_l').color, [28, 20, 16, 0.45], 'eye off is a dark window');
+
+    const leds = Array(22).fill(null);
+    leds[0] = [255, 255, 255];
+    leds[1] = [192, 97, 203];
+    leds[2] = [0, 255, 0];          // top 1
+    leds[3] = [0, 100, 0];          // top 2, dim: no glow
+    leds[12] = [255, 0, 0];         // bottom 1
+    const lit = figureShapes(leds, 1);
+    const k = n => lit.find(s => s.kind === n);
+    equal(k('eye_l').color, [255, 255, 255, 1], 'eye_l from the frame');
+    equal(k('eye_r').color, [192, 97, 203, 1], 'eye_r from the frame');
+    equal(k('top_1').color, [0, 255, 0, 1], 'top segment 1 = leftmost');
+    equal(k('top_1').x < k('top_2_bg').x, true, 'segments run left to right');
+    equal(k('top_2').color, [0, 100, 0, 1], 'dim segment colour');
+    equal(k('top_2_glow'), undefined, 'dim segment: no glow');
+    equal(k('top_1_glow') !== undefined, true, 'bright segment glows');
+    equal(k('bottom_1').color, [255, 0, 0, 1], 'bottom segment 1 from LED 13');
+    equal(k('bottom_1').y > k('top_1').y, true, 'bottom bar is below the top bar');
+    equal(k('top_3'), undefined, 'unlit segment has no lit rectangle');
+    equal(figureBody(st({})), 1, 'connected body');
+    equal(figureBody(st({link: 'away'})), 0.45, 'asleep body dimmed');
+    equal(figureBody(st({link: 'unpaired'})), 0.25, 'not paired: fainter');
+    equal(figureBody(null), 0.25, 'helper not running: faint');
 }
 
 report();

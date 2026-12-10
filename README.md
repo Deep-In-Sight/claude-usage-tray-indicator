@@ -74,6 +74,13 @@ Bluetooth is handled by the `clawd-link` helper (a systemd user service that
 on the session bus (`org.clawd.Link`); if the helper is not running the block
 just reads "Clawd link not running" and nothing else changes.
 
+While Clawd is connected the card keeps only its "Weekly usage" header row:
+the bars give way to a big Clawd that mirrors its 22 LEDs (the helper reads
+and subscribes to the `frame` characteristic), with the two usage lines under
+it. Firmware without that characteristic just shows the figure with its LEDs
+off. When Clawd is asleep, not paired or the helper is not running, the normal
+bars show and the figure is dimmed.
+
 | What you see | Meaning |
 |---|---|
 | Green dot on the top-bar icon | Clawd is connected. |
@@ -116,7 +123,7 @@ just reads "Clawd link not running" and nothing else changes.
 
 ```sh
 gjs -m tests/test_usage.js                # unit tests for parsing and text
-gjs -m tests/test_clawd.js                # unit tests for the Clawd block
+gjs -m tests/test_clawd.js                # unit tests for the Clawd block and figure
 dev/preview_shell.sh /tmp/preview.png     # render it in a throwaway shell
 ```
 

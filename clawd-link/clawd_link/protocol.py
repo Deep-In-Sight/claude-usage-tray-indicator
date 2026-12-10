@@ -117,5 +117,15 @@ def encode_status(s: Status) -> bytes:
         _NEVER if s.last_usage_age_s is None else s.last_usage_age_s)
 
 
+FRAME_LEN = 66      # 22 x RGB: eye_l, eye_r, top 1-10, bottom 1-10
+
+
+def decode_frame(b: bytes) -> bytes:
+    """The live LED frame as received (already brightness-scaled by Clawd)."""
+    if len(b) != FRAME_LEN:
+        raise ValueError("frame: bad length %d" % len(b))
+    return bytes(b)
+
+
 def is_refresh_request(b: bytes) -> bool:
     return len(b) == 1 and b[0] == 1

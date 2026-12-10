@@ -116,11 +116,11 @@
 }
 
 .claude-usage-clawd-row {
-    spacing: 6px;
+    spacing: 4px;
 }
 
 .claude-usage-clawd-key {
-    width: 66px;
+    min-width: 52px;
 }
 
 .claude-usage-clawd-batt {
@@ -128,5 +128,24 @@
 }
 
 .claude-usage-clawd-hint {
-    padding-left: 72px;
+    padding-left: 56px;
+}
+
+/* Big Clawd mirror on the left, status and info rows on its right */
+.claude-usage-clawd-top {
+    spacing: 10px;
+}
+
+.claude-usage-clawd-info {
+    spacing: 2px;
+}
+
+/* Usage lines under the figure (Clawd connected) */
+.claude-usage-clawd-usage {
+    padding-top: 8px;
+    spacing: 3px;
+}
+
+.claude-usage-clawd-usage-key {
+    width: 78px;
 }

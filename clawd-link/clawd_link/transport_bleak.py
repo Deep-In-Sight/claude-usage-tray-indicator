@@ -53,6 +53,7 @@ class BleakTransport:
         self._client = None
         self._cb: Optional[Callable[[str, bytes], None]] = None
         self._sysbus = None
+        self._has_frame = False
 
     # ---- BlueZ helpers -----------------------------------------------------
     async def _system_bus(self):
@@ -108,6 +109,10 @@ class BleakTransport:
             await client.connect()
             await client.start_notify(protocol.UUIDS["status"], self._handler("status"))
             await client.start_notify(protocol.UUIDS["request"], self._handler("request"))
+            # Old firmware has no frame characteristic: skip it, nothing else changes.
+            if client.services.get_characteristic(protocol.UUIDS["frame"]) is not None:
+                await client.start_notify(protocol.UUIDS["frame"], self._handler("frame"))
+                self._has_frame = True
         except BaseException as e:
             try:
                 await client.disconnect()
@@ -120,6 +125,7 @@ class BleakTransport:
 
     async def disconnect(self) -> None:
         c, self._client = self._client, None
+        self._has_frame = False
         if c is not None:
             await c.disconnect()
 
@@ -139,6 +145,19 @@ class BleakTransport:
         try:
             return bytes(await asyncio.wait_for(
                 self._client.read_gatt_char(protocol.UUIDS["status"]), IO_TIMEOUT_S))
+        except Exception as e:
+            raise map_error(e)
+
+    async def read_frame(self) -> Optional[bytes]:
+        """The current LED frame, or None when the firmware has no frame
+        characteristic."""
+        if self._client is None or not self._client.is_connected:
+            raise LinkError("not connected")
+        if not self._has_frame:
+            return None
+        try:
+            return bytes(await asyncio.wait_for(
+                self._client.read_gatt_char(protocol.UUIDS["frame"]), IO_TIMEOUT_S))
         except Exception as e:
             raise map_error(e)
 
