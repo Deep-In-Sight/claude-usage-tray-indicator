@@ -10,7 +10,7 @@ sys.path.insert(0, ROOT)
 from clawd_link import protocol as p  # noqa: E402
 
 JSON_PATH = os.path.join(ROOT, "clawd_gatt.json")
-DEFAULT_REPO = "/home/linh/clawd/.claude/worktrees/firmware"
+FALLBACK_REPOS = ["/home/linh/clawd/.claude/worktrees/firmware", "/home/linh/clawd"]
 
 with open(JSON_PATH) as f:
     SPEC = json.load(f)
@@ -125,10 +125,11 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(p.is_refresh_request(b"\x01\x01"))
 
     def test_json_matches_firmware(self):
-        repo = os.environ.get("CLAWD_REPO") or DEFAULT_REPO
-        path = os.path.join(repo, "firmware", "protocol", "clawd_gatt.json")
-        if not os.path.exists(path):
-            self.skipTest("firmware JSON not found at %s (set CLAWD_REPO)" % path)
+        cands = ([os.environ["CLAWD_REPO"]] if os.environ.get("CLAWD_REPO") else []) + FALLBACK_REPOS
+        paths = [os.path.join(r, "firmware", "protocol", "clawd_gatt.json") for r in cands]
+        path = next((x for x in paths if os.path.exists(x)), None)
+        if path is None:
+            self.skipTest("firmware JSON not found in %s (set CLAWD_REPO)" % paths)
         with open(path) as f:
             self.assertEqual(json.load(f), SPEC)
         with open(path, "rb") as a, open(JSON_PATH, "rb") as b:
