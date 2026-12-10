@@ -1,0 +1,213 @@
+import asyncio
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+from fake_transport import FakeClock, FakeSleep, FakeTransport  # noqa: E402
+
+from clawd_link import protocol  # noqa: E402
+from clawd_link.link import AuthError, Link, LinkError  # noqa: E402
+
+U = protocol.Usage(42.0, 1000, True, 10.0, 2000, "ok", 0)
+S = protocol.Status("1.2.3", "xiao-dev", "ble", "awake", 80, 3900, True, False, False, 5)
+
+
+async def settle():
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+class LinkTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.t = FakeTransport()
+        self.t.status_bytes = protocol.encode_status(S)
+        self.clock = FakeClock(100.0)
+        self.sleep = FakeSleep()
+        self.changes = []
+        self.refreshes = 0
+        self.link = Link(self.t, self.clock, self.changes.append, self._refresh,
+                         sleep=self.sleep)
+        self.task = None
+
+    def _refresh(self):
+        self.refreshes += 1
+
+    async def start(self):
+        self.task = asyncio.create_task(self.link.run())
+        await settle()
+
+    async def asyncTearDown(self):
+        if self.task:
+            self.task.cancel()
+            try:
+                await self.task
+            except asyncio.CancelledError:
+                pass
+
+    def chars(self):
+        return [c for c, _ in self.t.writes]
+
+    async def test_connect_writes_time_then_cached_usage_with_age(self):
+        await self.link.push_usage(U, 100.0)
+        self.clock.t = 160.0
+        await self.start()
+        self.assertEqual(self.chars(), ["time", "usage"])
+        self.assertEqual(self.t.writes[0][1], protocol.encode_time(160))
+        self.assertEqual(protocol.decode_usage(self.t.writes[1][1]).age_s, 60)
+        self.assertEqual(self.link.status["link"], "connected")
+        self.assertEqual(self.link.status["battery_pct"], 80)
+        self.assertEqual(self.link.status["last_seen"], 160.0)
+
+    async def test_connect_without_cache_writes_only_time(self):
+        await self.start()
+        self.assertEqual(self.chars(), ["time"])
+
+    async def test_push_while_connected_writes_immediately(self):
+        await self.start()
+        self.clock.t = 130.0
+        await self.link.push_usage(U, 120.0)
+        self.assertEqual(self.chars(), ["time", "usage"])
+        self.assertEqual(protocol.decode_usage(self.t.writes[1][1]).age_s, 10)
+
+    async def test_status_notify_updates_and_signals(self):
+        await self.start()
+        self.changes.clear()
+        s2 = protocol.Status("1.2.3", "xiao-dev", "ble", "going_to_sleep", 70, 3800,
+                             False, False, False, 9)
+        self.t.notify("status", protocol.encode_status(s2))
+        self.assertEqual(self.link.status["power"], "going_to_sleep")
+        self.assertEqual(self.link.status["battery_pct"], 70)
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.changes[0]["power"], "going_to_sleep")
+
+    async def test_bad_status_notify_is_ignored(self):
+        await self.start()
+        self.changes.clear()
+        self.t.notify("status", b"\x01\x02")
+        self.assertEqual(self.changes, [])
+
+    async def test_request_notify_calls_on_refresh(self):
+        await self.start()
+        self.t.notify("request", b"\x01")
+        self.assertEqual(self.refreshes, 1)
+        self.t.notify("request", b"\x00")
+        self.assertEqual(self.refreshes, 1)
+
+    async def test_pause_disconnects_and_stays_down(self):
+        await self.start()
+        await self.link.pause()
+        self.assertFalse(self.t.connected)
+        self.assertEqual(self.link.status["link"], "paused")
+        calls = self.t.connect_calls
+        self.sleep.tick()
+        await settle()
+        self.assertEqual(self.t.connect_calls, calls)
+        await self.link.push_usage(U, 100.0)   # cache only, no write
+        self.assertEqual(self.chars(), ["time"])
+        await self.link.resume()
+        await settle()
+        self.assertTrue(self.t.connected)
+        self.assertEqual(self.chars(), ["time", "time", "usage"])
+        self.assertEqual(self.link.status["link"], "connected")
+
+    async def test_auth_failure_removes_bond_and_reports_unpaired(self):
+        self.t.connect_errors = [AuthError("bad bond")]
+        await self.start()
+        self.assertEqual(self.t.removed, ["AA:BB"])
+        self.assertEqual(self.link.status["link"], "unpaired")
+        self.assertEqual(self.changes[-1]["link"], "unpaired")
+        self.assertFalse(self.t.connected)
+        calls = self.t.connect_calls
+        self.sleep.tick()
+        await settle()
+        self.assertEqual(self.t.connect_calls, calls)   # no bond, no retry
+
+    async def test_write_failure_marks_away_and_reconnects(self):
+        await self.link.push_usage(U, 100.0)
+        await self.start()
+        self.assertEqual(self.chars(), ["time", "usage"])
+        self.t.write_error = LinkError("gone")
+        await self.link.push_usage(U, 100.0)
+        self.assertEqual(self.link.status["link"], "away")
+        await settle()
+        self.assertEqual(self.link.status["link"], "away")
+        self.sleep.tick()
+        await settle()
+        self.assertEqual(self.link.status["link"], "connected")
+        self.assertEqual(self.chars(), ["time", "usage", "time", "usage"])
+
+    async def test_write_auth_failure_is_unpaired(self):
+        await self.start()
+        self.t.write_error = AuthError("enc")
+        await self.link.push_usage(U, 100.0)
+        self.assertEqual(self.t.removed, ["AA:BB"])
+        self.assertEqual(self.link.status["link"], "unpaired")
+
+    async def test_no_bond_is_unpaired(self):
+        self.t.bonded = None
+        await self.start()
+        self.assertEqual(self.link.status["link"], "unpaired")
+        self.assertEqual(self.t.connect_calls, 0)
+        self.sleep.tick()
+        await settle()
+        self.assertEqual(self.t.connect_calls, 0)
+
+    async def test_connect_failure_backs_off_5_10_20_30_then_resets(self):
+        self.t.connect_errors = [LinkError("x")] * 5
+        await self.start()
+        for _ in range(5):
+            self.assertEqual(self.link.status["link"], "away")
+            self.sleep.tick()
+            await settle()
+        self.assertEqual(self.sleep.durations[:5], [5, 10, 20, 30, 30])
+        self.assertEqual(self.link.status["link"], "connected")
+        self.t.write_error = LinkError("gone")
+        await self.link.push_usage(U, 0.0)
+        await settle()
+        self.assertEqual(self.sleep.durations[-1], 5)
+
+    async def test_cached_usage_repushed_with_growing_age_on_each_reconnect(self):
+        await self.link.push_usage(U, 100.0)
+        self.clock.t = 110.0
+        await self.start()
+        self.t.write_error = LinkError("gone")
+        await self.link.push_usage(U, 100.0)    # cache refreshed, write fails
+        await settle()
+        self.clock.t = 400.0
+        self.sleep.tick()
+        await settle()
+        self.assertEqual(protocol.decode_usage(self.t.writes[-1][1]).age_s, 300)
+
+    async def test_pair_ok_then_connects(self):
+        self.t.bonded = None
+        await self.start()
+        self.assertEqual(self.link.status["link"], "unpaired")
+        res = await self.link.pair()
+        self.assertEqual(res, "ok")
+        await settle()
+        self.assertEqual(self.link.status["link"], "connected")
+
+    async def test_pair_error_returns_text_and_stays_unpaired(self):
+        self.t.bonded = None
+        self.t.pair_error = LinkError("window closed")
+        await self.start()
+        res = await self.link.pair()
+        self.assertIn("window closed", res)
+        self.assertEqual(self.link.status["link"], "unpaired")
+
+    async def test_keepalive_failure_marks_away(self):
+        await self.start()
+        self.t.connected = False   # device vanished silently
+        async def bad():
+            raise LinkError("timeout")
+        self.t.read_status = bad
+        self.sleep.tick()          # keepalive timer
+        await settle()
+        self.assertNotEqual(self.link.status["link"], "connected")
+
+
+if __name__ == "__main__":
+    unittest.main()
