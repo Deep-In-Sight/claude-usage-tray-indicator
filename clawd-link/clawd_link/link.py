@@ -4,6 +4,7 @@ States: unpaired, pairing, away, connecting, connected, paused.
 """
 import asyncio
 import dataclasses
+import logging
 from typing import Awaitable, Callable, Optional
 
 from . import protocol
@@ -12,6 +13,8 @@ RETRY_S = 5.0
 BACKOFF_MAX_S = 30.0
 KEEPALIVE_S = 30.0
 PAIR_WINDOW_S = 120.0
+
+log = logging.getLogger("clawd_link")
 
 
 class AuthError(Exception):
@@ -41,6 +44,7 @@ class Link:
         self._up = False                         # transport believed connected
         self._address: Optional[str] = None
         self._paused = False
+        self._backoff = RETRY_S
         self._pairing = False
         transport.on_notify(self._notify)
 
@@ -126,7 +130,7 @@ class Link:
             try:
                 await self._t.write("usage", protocol.encode_usage(self._usage_with_age()))
                 self._seen()
-            except (LinkError, AuthError) as e:
+            except Exception as e:
                 await self._fail(e)
 
     async def pause(self) -> None:
@@ -139,7 +143,10 @@ class Link:
         self._set_link("paused")
 
     async def resume(self) -> None:
+        if not self._paused:
+            return
         self._paused = False
+        self._backoff = RETRY_S
         if self._pairing:
             return
         self._set_link("away")
@@ -159,7 +166,7 @@ class Link:
             self._set_link("pairing")
             try:
                 self._address = await self._t.pair(PAIR_WINDOW_S)
-            except (LinkError, AuthError) as e:
+            except Exception as e:
                 self._set_link("unpaired" if not self._address else "away")
                 return str(e) or e.__class__.__name__
             except Exception as e:
@@ -174,56 +181,77 @@ class Link:
             self._kick.set()
 
     async def run(self) -> None:
-        backoff = RETRY_S
-        while True:
-            await self._runnable.wait()
-            addr = await self._t.find()
-            if self._paused or self._pairing:
-                continue
-            if addr is None:
-                self._address = None
-                self._set_link("unpaired")
-                await self._nap(RETRY_S)
-                continue
-            self._address = addr
-            self._set_link("connecting")
-            self._down.clear()
-            try:
-                await self._t.connect(addr)
-            except AuthError as e:
-                await self._fail(e)
-                continue
-            except LinkError:
-                self._set_link("away")
-                await self._nap(backoff)
-                backoff = min(BACKOFF_MAX_S, backoff * 2)
-                continue
-            self._up = True
-            if self._paused or self._pairing:
+        self._backoff = RETRY_S
+        try:
+            while True:
+                try:
+                    await self._cycle()
+                except Exception as e:      # transport bug / unmapped error
+                    log.exception("link cycle failed: %r", e)
+                    await self._fail(LinkError(repr(e)))
+                    await self._nap_backoff()
+        finally:
+            # cancelled (or crashed): never leave the BLE link up
+            async with self._lock:
                 await self._drop()
-                continue
-            ok = await self._greet()
-            if not ok:
-                await self._nap(backoff)
-                backoff = min(BACKOFF_MAX_S, backoff * 2)
-                continue
-            backoff = RETRY_S
-            await self._watch()
-            if self._runnable.is_set() and self.status["link"] == "away":
+
+    async def _nap_backoff(self):
+        d = self._backoff
+        self._backoff = min(BACKOFF_MAX_S, d * 2)
+        await self._nap(d)
+
+    async def _cycle(self):
+        await self._runnable.wait()
+        addr = await self._t.find()
+        if self._paused or self._pairing:
+            return
+        if addr is None:
+            self._address = None
+            self._set_link("unpaired")
+            await self._nap(RETRY_S)
+            return
+        self._address = addr
+        self._set_link("connecting")
+        self._down.clear()
+        try:
+            await self._t.connect(addr)
+        except AuthError as e:
+            await self._fail(e)
+            await self._nap(RETRY_S)        # bounded even if remove_bond fails
+            return
+        except LinkError:
+            if not self._paused:
+                self._set_link("away")
+            await self._nap_backoff()
+            return
+        self._up = True
+        if self._paused or self._pairing:
+            await self._drop()
+            return
+        if not await self._greet():
+            if self.status["link"] == "unpaired":
                 await self._nap(RETRY_S)
+            else:
+                await self._nap_backoff()
+            return
+        self._backoff = RETRY_S
+        await self._watch()
+        if self._runnable.is_set() and self.status["link"] == "away":
+            await self._nap(RETRY_S)
 
     async def _greet(self) -> bool:
         """time, cached usage (age grown), then status. Holds the lock so a
-        concurrent push_usage lands after 'connected' is set."""
+        concurrent push_usage lands after 'connected' is set. True only if
+        the link ended up connected."""
         async with self._lock:
             try:
                 await self._t.write("time", protocol.encode_time(int(self._clock())))
                 if self._cache is not None:
                     await self._t.write("usage", protocol.encode_usage(self._usage_with_age()))
                 raw = await self._t.read_status()
-            except (LinkError, AuthError) as e:
+            except Exception as e:
                 await self._fail(e)
-                return self.status["link"] == "unpaired"   # unpaired: loop re-checks find()
+                return False
             self._seen()
             self.status["link"] = "connected"
             self._apply_status(raw) or self._emit()
@@ -242,7 +270,7 @@ class Link:
                     break
                 try:
                     raw = await self._t.read_status()
-                except (LinkError, AuthError) as e:
+                except Exception as e:
                     await self._fail(e)
                     break
                 self._apply_status(raw)

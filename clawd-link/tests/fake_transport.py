@@ -1,6 +1,7 @@
 """Fake BLE transport and fake clock/sleep for Link tests."""
 import asyncio
 
+from clawd_link.link import LinkError
 
 
 class FakeClock:
@@ -45,8 +46,13 @@ class FakeTransport:
         self.pair_result = "CC:DD"
         self.pair_error = None
         self.cb = None
+        self.find_error = None         # raised by find() once
+        self.keep_bond = False         # remove_bond does not clear (stale cache)
 
     async def find(self):
+        if self.find_error is not None:
+            e, self.find_error = self.find_error, None
+            raise e
         return self.bonded
 
     async def connect(self, address):
@@ -86,4 +92,5 @@ class FakeTransport:
 
     async def remove_bond(self, address):
         self.removed.append(address)
-        self.bonded = None
+        if not self.keep_bond:
+            self.bonded = None

@@ -206,8 +206,71 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         self.t.read_status = bad
         self.sleep.tick()          # keepalive timer
         await settle()
-        self.assertNotEqual(self.link.status["link"], "connected")
+        self.assertEqual(self.link.status["link"], "away")
 
+
+    async def test_auth_failure_with_persistent_bond_is_bounded(self):
+        # remove_bond leaves the address visible to find(): must not hot-loop
+        self.t.keep_bond = True
+        self.t.connect_errors = [AuthError("x")] * 1000
+        await self.start()
+        await settle()
+        self.assertEqual(self.t.connect_calls, 1)       # no tick, no retry
+        for _ in range(3):
+            self.sleep.tick()
+            await settle()
+        self.assertEqual(self.t.connect_calls, 4)       # one attempt per 5 s tick
+        self.assertEqual(set(self.sleep.durations), {5})
+        self.assertEqual(self.link.status["link"], "unpaired")
+
+    async def test_auth_failure_on_greet_write_is_bounded(self):
+        self.t.keep_bond = True
+        await self.start()
+        self.t.write_error = AuthError("enc")
+        self.t.connected = False
+        await self.link.push_usage(U, 100.0)
+        await settle()
+        calls = self.t.connect_calls
+        await settle()
+        self.assertEqual(self.t.connect_calls, calls)
+
+    async def test_unexpected_exception_does_not_kill_run(self):
+        self.t.find_error = RuntimeError("dbus exploded")
+        await self.start()
+        self.assertFalse(self.task.done())
+        self.assertEqual(self.link.status["link"], "away")
+        self.sleep.tick()
+        await settle()
+        self.assertEqual(self.link.status["link"], "connected")
+
+    async def test_unexpected_exception_in_read_status_backs_off(self):
+        async def boom():
+            raise RuntimeError("boom")
+        self.t.read_status = boom
+        await self.start()
+        self.assertFalse(self.task.done())
+        self.assertEqual(self.link.status["link"], "away")
+        self.assertEqual(self.sleep.durations[-1], 5)
+        self.sleep.tick()
+        await settle()
+        self.assertEqual(self.sleep.durations[-1], 10)
+
+    async def test_resume_without_pause_keeps_connected(self):
+        await self.start()
+        await self.link.resume()
+        self.assertEqual(self.link.status["link"], "connected")
+        await self.link.push_usage(U, 100.0)
+        self.assertEqual(self.chars(), ["time", "usage"])
+
+    async def test_cancel_disconnects(self):
+        await self.start()
+        self.task.cancel()
+        try:
+            await self.task
+        except asyncio.CancelledError:
+            pass
+        self.task = None
+        self.assertFalse(self.t.connected)
 
 if __name__ == "__main__":
     unittest.main()
