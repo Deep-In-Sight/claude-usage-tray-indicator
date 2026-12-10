@@ -72,6 +72,8 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(s.on_usb, e["on_usb"])
                 self.assertEqual(s.charging, e["charging"])
                 self.assertEqual(s.charged, e["charged"])
+                self.assertEqual(s.pairing_left_s, e.get("pairing_left_s", 0))
+                self.assertEqual(len(raw), 17 if e.get("pairing_left_s") else 15)
                 self.assertEqual(p.encode_status(s), raw)
 
     def test_rounding_table(self):
@@ -114,6 +116,14 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     p.decode_status(bad)
+
+    def test_status_15_bytes_means_window_closed(self):
+        raw = bytes.fromhex("01010203000000500f0f01ffffffff")
+        self.assertEqual(p.decode_status(raw).pairing_left_s, 0)
+        self.assertEqual(p.decode_status(raw + (300).to_bytes(2, "little")).pairing_left_s, 300)
+        for bad in (raw + b"\0", raw + b"\0\0\0"):
+            with self.assertRaises(ValueError):
+                p.decode_status(bad)
 
     def test_encode_time(self):
         self.assertEqual(p.encode_time(0x01020304), bytes([4, 3, 2, 1]))

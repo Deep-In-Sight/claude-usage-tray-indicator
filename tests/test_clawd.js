@@ -3,8 +3,8 @@
 // Run from the repo:  gjs -m tests/test_clawd.js
 
 import {
-    FRAME_LEN, accountStateOf, cardLayout, clawdBlock, figureBody, figureShapes, linkDot,
-    normaliseFrame, shouldFetchOnRequest, usageArgs, usageLines,
+    FRAME_LEN, accountStateOf, cardLayout, clawdBlock, figureBody, figureShapes, frameLeds, linkDot,
+    shouldFetchOnRequest, usageArgs, usageLines,
 } from '../claude-usage@localhost/clawd.js';
 import {SIGN_IN_EXPIRED, parseLimits} from '../claude-usage@localhost/usage.js';
 import {SAMPLE, equal, report} from './fixtures.js';
@@ -162,32 +162,47 @@ const st = extra => ({...base, ...extra});
     equal(header.includes('this._updated'), true, 'header keeps Updated');
 }
 
-// -- frame normalisation
+// -- frame colours (full-scale, drawn as they are)
 {
     const frame = new Uint8Array(FRAME_LEN);
-    frame.set([20, 20, 20], 0);             // eye_l (white at low brightness)
-    frame.set([20, 20, 20], 3);             // eye_r
-    frame.set([0, 10, 0], 6);               // top 1: green at 50 % of the eye level
-    frame.set([0, 4, 0], 9);                // top 2: 20 %
-    frame.set([8, 0, 0], 3 * 12);           // bottom 1: red at 40 %
-    const {leds, peak} = normaliseFrame(frame);
-    equal(peak, 20, 'peak is the brightest channel');
+    frame.set([255, 255, 255], 0);          // eye_l
+    frame.set([192, 97, 203], 3);           // eye_r
+    frame.set([0, 227, 0], 6);              // top 1
+    frame.set([0, 91, 0], 9);               // top 2 (40 % of full)
+    frame.set([102, 0, 0], 3 * 12);         // bottom 1
+    const leds = frameLeds(frame);
     equal(leds.length, 22, '22 LEDs');
-    equal(leds[0], [255, 255, 255], 'eye_l scaled to full');
-    equal(leds[1], [255, 255, 255], 'eye_r scaled to full');
-    equal(leds[2], [0, 128, 0], 'half-strength segment keeps its ratio');
-    equal(leds[3], [0, 51, 0], '20 % segment keeps its ratio');
+    equal(leds[0], [255, 255, 255], 'eye_l as sent');
+    equal(leds[1], [192, 97, 203], 'eye_r as sent');
+    equal(leds[2], [0, 227, 0], 'full segment as sent');
+    equal(leds[3], [0, 91, 0], 'partial segment as sent, not rescaled');
     equal(leds[4], null, 'unlit segment is off');
-    equal(leds[12], [102, 0, 0], '40 % segment still looks 40 %');
+    equal(leds[12], [102, 0, 0], 'bottom segment 1 is LED 13');
     equal(leds[21], null, 'last LED off');
-    equal(normaliseFrame(new Uint8Array(FRAME_LEN)).leds.every(l => l === null), true, 'all zero: all off');
-    equal(normaliseFrame(null).leds.every(l => l === null), true, 'no frame: all off');
-    equal(normaliseFrame(new Uint8Array(10)).leds.every(l => l === null), true, 'short frame: all off');
-    // A carried-over peak keeps a later, dimmer frame dim instead of blowing it up.
-    const dim = new Uint8Array(FRAME_LEN);
-    dim.set([0, 5, 0], 6);
-    equal(normaliseFrame(dim, 20).leds[2], [0, 64, 0], 'peak carried over');
-    equal(normaliseFrame(dim).leds[2], [0, 255, 0], 'no carried peak: scaled to full');
+    const lone = new Uint8Array(FRAME_LEN);
+    lone.set([0, 20, 0], 6);
+    equal(frameLeds(lone)[2], [0, 20, 0], 'a lone dim segment stays dim');
+    equal(frameLeds(new Uint8Array(FRAME_LEN)).every(l => l === null), true, 'all zero: all off');
+    equal(frameLeds(null).every(l => l === null), true, 'no frame: all off');
+    equal(frameLeds(new Uint8Array(10)).every(l => l === null), true, 'short frame: all off');
+}
+
+// -- pairing window while connected
+{
+    const open = st({pairing_left_s: 102});
+    const b = clawdBlock(open, now, 0);
+    equal(b.pill, {text: 'pairing', kind: 'pair'}, 'pairing pill');
+    equal(b.rows[1], {key: 'State', value: 'pairing window · 1:42 left'}, 'time left');
+    equal(b.showPair, true, 'Pair item shown');
+    equal(clawdBlock(open, now, 3.9).rows[1].value, 'pairing window · 1:39 left', 'counts down locally');
+    equal(clawdBlock(open, now, 5).rows[1].value, 'pairing window · 1:37 left', 'zero-padded seconds');
+    equal(clawdBlock(st({pairing_left_s: 65}), now, 5).rows[1].value, 'pairing window · 1:00 left', 'minute');
+    const closed = clawdBlock(open, now, 102);
+    equal([closed.pill.text, closed.rows[1].value, closed.showPair], ['connected', 'awake · BLE mode', false],
+        'window ran out locally: back to connected');
+    equal(clawdBlock(st({pairing_left_s: 0}), now).pill.text, 'connected', 'window closed');
+    equal(clawdBlock(st({}), now).showPair, false, 'no field: no Pair item');
+    equal(cardLayout(open, parseLimits(SAMPLE), now).weeklyBars, false, 'pairing while connected: connected layout');
 }
 
 // -- figure shapes

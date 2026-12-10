@@ -36,7 +36,7 @@ import {
     SIGN_IN_EXPIRED, barFraction, formatPercent, formatReset, formatUpdated, levelOf, parseLimits,
 } from './usage.js';
 import {
-    FIGURE_SIZE, cardLayout, clawdBlock, figureBody, figureShapes, linkDot, normaliseFrame,
+    FIGURE_SIZE, cardLayout, clawdBlock, figureBody, figureShapes, frameLeds, linkDot,
     shouldFetchOnRequest, usageArgs,
 } from './clawd.js';
 
@@ -99,7 +99,6 @@ class UsageIndicator extends PanelMenu.Button {
         this._retryAt = 0;      // ms since epoch: end of a 429 back-off, 0 when none
         this._timerId = 0;
         this._generation = 0;   // bumped on an account switch: older replies are dropped
-        this._account = null;
         this._cancellable = new Gio.Cancellable();
         this._session = new Soup.Session({timeout: 20, user_agent: 'claude-usage-indicator/2.0'});
 
@@ -207,8 +206,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._clawdNote = null;     // reply of the last Pair() call
         this._clawdProxy = null;
         this._clawdSignals = [];
+        this._clawdStatusAt = 0;    // ms: when the Status above arrived
+        this._pairTimer = 0;
         this._frame = null;         // latest LED frame (Uint8Array of 66), null when unknown
-        this._framePeak = 0;        // brightest channel value seen, for display normalisation
         this._leds = Array(22).fill(null);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
@@ -255,7 +255,7 @@ class UsageIndicator extends PanelMenu.Button {
                             () => this._clawdGuard(() => this._clawdReadStatus())),
                         proxy.connect('g-signal', (_p, _sender, name, params) => this._clawdGuard(() => {
                             if (name === 'StatusChanged') {
-                                this._clawdStatus = params.recursiveUnpack()[0];
+                                this._setClawdStatus(params.recursiveUnpack()[0]);
                                 this._render();
                             } else if (name === 'FrameChanged') {
                                 this._setFrame(params.recursiveUnpack()[0]);
@@ -289,7 +289,7 @@ class UsageIndicator extends PanelMenu.Button {
             const cached = proxy.get_cached_property('Status');
             status = cached ? cached.recursiveUnpack() : {link: 'unpaired'};
         }
-        this._clawdStatus = status;
+        this._setClawdStatus(status);
         if (!status)
             this._clawdNote = null;
         // Frame: empty when unknown or disconnected (also with old firmware).
@@ -298,15 +298,33 @@ class UsageIndicator extends PanelMenu.Button {
         this._render();
     }
 
+    _setClawdStatus(status) {
+        this._clawdStatus = status;
+        this._clawdStatusAt = Date.now();   // pairing_left_s counts down from here
+    }
+
+    /** Re-render every second while a pairing window is open (the countdown). */
+    _pairTick() {
+        const left = (this._clawdStatus?.link === 'connected' ? this._clawdStatus.pairing_left_s : 0) -
+            Math.floor((Date.now() - this._clawdStatusAt) / 1000);
+        if (left > 0 && !this._pairTimer) {
+            this._pairTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+                this._clawdGuard(() => this._render());
+                if (this._pairTimer)
+                    return GLib.SOURCE_CONTINUE;
+                return GLib.SOURCE_REMOVE;
+            });
+        } else if (left <= 0 && this._pairTimer) {
+            GLib.source_remove(this._pairTimer);
+            this._pairTimer = 0;
+        }
+    }
+
     /** Take a new LED frame (66 bytes, empty/null = none) and redraw the figure. */
     _setFrame(frame, redraw = true) {
         const usable = frame && frame.length === 66 ? frame : null;
-        if (!usable)
-            this._framePeak = 0;
-        const {leds, peak} = normaliseFrame(usable, this._framePeak);
         this._frame = usable;
-        this._framePeak = peak;
-        this._leds = leds;
+        this._leds = frameLeds(usable);     // full-scale colours: drawn as they are
         if (redraw)
             this._figure.queue_repaint();
     }
@@ -377,7 +395,7 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _renderClawd(layout, now) {
-        const block = clawdBlock(this._clawdStatus, now);
+        const block = clawdBlock(this._clawdStatus, now, (Date.now() - this._clawdStatusAt) / 1000);
         this._usageBox.destroy_all_children();
         this._usageBox.visible = layout.usageLines.length > 0;
         for (const u of layout.usageLines) {
@@ -394,7 +412,7 @@ class UsageIndicator extends PanelMenu.Button {
             hint.push(this._clawdNote);
         this._clawdTitle.text = block.title;
         this._clawdPill.visible = block.pill !== null;
-        for (const cls of ['ok', 'off', 'warn'])
+        for (const cls of ['ok', 'off', 'warn', 'pair'])
             this._clawdPill.remove_style_class_name(cls);
         if (block.pill) {
             this._clawdPill.text = block.pill.text;
@@ -417,6 +435,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._clawdLines.visible = lines.length > 0;
         this._figure.queue_repaint();
         this._pairItem.visible = block.showPair;
+        this._pairTick();
         const dot = linkDot(this._clawdStatus);
         this._dot.visible = dot !== null;
         for (const cls of ['connected', 'away'])
@@ -488,7 +507,6 @@ class UsageIndicator extends PanelMenu.Button {
                             return;
                     }
                     names.sort();
-                    this._account = current;
                     this._fillAccountMenu(names, current);
                     this._render();
                 });
@@ -801,7 +819,7 @@ class UsageIndicator extends PanelMenu.Button {
             this._updated.text = formatUpdated(new Date(this._lastOk * 1000), now);
         else
             this._updated.text = this._querying ? 'Loading…' : 'No data yet';
-                this._note.text = this._error ?? '';
+        this._note.text = this._error ?? '';
         this._note.visible = this._error !== null;
         this._clawdGuard(() => this._renderClawd(layout, now));
     }
@@ -826,6 +844,10 @@ class UsageIndicator extends PanelMenu.Button {
         this._clawdSignals = [];
         this._clawdProxy = null;
         this._cancellable.cancel();
+        if (this._pairTimer) {
+            GLib.source_remove(this._pairTimer);
+            this._pairTimer = 0;
+        }
         if (this._timerId) {
             GLib.source_remove(this._timerId);
             this._timerId = 0;

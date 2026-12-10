@@ -48,6 +48,7 @@ class Status:
     charging: bool
     charged: bool
     last_usage_age_s: Optional[int]
+    pairing_left_s: int = 0     # pairing window seconds left, 0 = closed
 
 
 def pct_to_x10(pct: float) -> int:
@@ -89,9 +90,10 @@ def encode_time(unix_s: int) -> bytes:
 
 
 def decode_status(b: bytes) -> Status:
-    if len(b) != _STATUS.size:
+    if len(b) not in (_STATUS.size, _STATUS.size + 2):      # 15 (old) or 17 bytes
         raise ValueError("status: bad length %d" % len(b))
-    ver, ma, mi, pa, board, mode, power, bpct, bmv, flags, age = _STATUS.unpack(b)
+    ver, ma, mi, pa, board, mode, power, bpct, bmv, flags, age = _STATUS.unpack(b[:_STATUS.size])
+    pairing_left = struct.unpack("<H", b[_STATUS.size:])[0] if len(b) > _STATUS.size else 0
     if ver != VERSION:
         raise ValueError("status: bad version %d" % ver)
     if board >= len(BOARDS) or mode >= len(MODES) or power >= len(POWERS):
@@ -102,26 +104,29 @@ def decode_status(b: bytes) -> Status:
         battery_pct=None if bpct == 255 else bpct,
         battery_mv=None if bmv == 0 else bmv,
         on_usb=bool(flags & 1), charging=bool(flags & 2), charged=bool(flags & 4),
-        last_usage_age_s=None if age == _NEVER else age)
+        last_usage_age_s=None if age == _NEVER else age,
+        pairing_left_s=pairing_left)
 
 
 def encode_status(s: Status) -> bytes:
     """Inverse of decode_status (used by tests / fake devices)."""
     ma, mi, pa = (int(x) for x in s.fw.split("."))
     flags = (1 if s.on_usb else 0) | (2 if s.charging else 0) | (4 if s.charged else 0)
-    return _STATUS.pack(
+    raw = _STATUS.pack(
         VERSION, ma, mi, pa, BOARDS.index(s.board), MODES.index(s.mode),
         POWERS.index(s.power),
         255 if s.battery_pct is None else s.battery_pct,
         0 if s.battery_mv is None else s.battery_mv, flags,
         _NEVER if s.last_usage_age_s is None else s.last_usage_age_s)
+    # 17 bytes only while a pairing window is open (15 = old layout, same meaning)
+    return raw + struct.pack("<H", min(s.pairing_left_s, 0xFFFF)) if s.pairing_left_s else raw
 
 
 FRAME_LEN = 66      # 22 x RGB: eye_l, eye_r, top 1-10, bottom 1-10
 
 
 def decode_frame(b: bytes) -> bytes:
-    """The live LED frame as received (already brightness-scaled by Clawd)."""
+    """The live LED frame as received (full-scale colours, before Clawd's brightness step)."""
     if len(b) != FRAME_LEN:
         raise ValueError("frame: bad length %d" % len(b))
     return bytes(b)

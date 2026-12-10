@@ -79,6 +79,11 @@ function batteryText(s) {
     return `${pct}% · ${how}`;
 }
 
+/** m:ss */
+function clockLeft(seconds) {
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 function stateText(s) {
     const power = (s.power || 'awake').replace(/_/g, ' ');
     const mode = s.mode === 'standalone' ? 'standalone' : 'BLE';
@@ -122,28 +127,20 @@ export const FRAME_LEN = 66;        // 22 x RGB: eye_l, eye_r, top 1-10, bottom 
 const BODY_OPACITY = {connected: 1, asleep: 0.45, unpaired: 0.25};
 
 /**
- * Display colours from a LED frame (66 bytes, as Clawd sends it, after its own
- * brightness scaling). Everything is scaled so that the brightest channel
- * value seen so far (`peak`, carry it over between frames) shows at full
- * strength; ratios are kept, so a 40 % partial segment still looks 40 %.
- * Returns {leds, peak}: 22 entries, [r, g, b] (0-255) or null for an LED that
- * is off; an empty or malformed frame gives all null.
+ * LED colours from a frame (66 bytes, as Clawd sends it: full-scale colours
+ * before its global brightness step, so they are drawn as they are). Returns
+ * 22 entries, [r, g, b] (0-255) or null for an LED that is off; an empty or
+ * malformed frame gives all null.
  */
-export function normaliseFrame(frame, peak = 0) {
-    const off = {leds: Array(22).fill(null), peak};
+export function frameLeds(frame) {
     if (!frame || frame.length !== FRAME_LEN)
-        return off;
-    let top = peak;
-    for (let i = 0; i < FRAME_LEN; i++)
-        top = Math.max(top, frame[i]);
-    if (top === 0)
-        return {leds: off.leds, peak: 0};
+        return Array(22).fill(null);
     const leds = [];
     for (let i = 0; i < 22; i++) {
-        const rgb = [0, 1, 2].map(c => Math.round(frame[i * 3 + c] * 255 / top));
+        const rgb = [frame[i * 3], frame[i * 3 + 1], frame[i * 3 + 2]];
         leds.push(rgb[0] + rgb[1] + rgb[2] === 0 ? null : rgb);
     }
-    return {leds, peak: top};
+    return leds;
 }
 
 /** How the figure looks for a Clawd block: body opacity by link state. */
@@ -159,7 +156,7 @@ export const FIGURE_SIZE = {w: 96, h: 72};      // drawing units; the widget sca
 
 /**
  * The figure as a list of filled rounded rectangles in drawing units (96 x 72),
- * painted in order. `leds`: 22 entries from normaliseFrame (all null = LEDs
+ * painted in order. `leds`: 22 entries from frameLeds (all null = LEDs
  * off); `body`: opacity of the body, 0-1. Proportions as in clawd.svg and the
  * approved mockup: body, two arms, four legs, two eye windows and a dark chest
  * frame holding the two 10-segment bars. No outline.
@@ -203,9 +200,11 @@ export function figureShapes(leds, body) {
  * The card's Clawd block, as in the mockup: a heading with a status pill
  * (kind 'ok' green | 'off' grey | 'warn' orange), key/value rows (a row may
  * carry a battery icon name) and a dim hint under the values. `status` is the
- * helper's Status dict or null.
+ * helper's Status dict or null. A connected Clawd with its pairing window open
+ * (pairing_left_s > 0, counted down by elapsedS seconds since the status
+ * arrived) shows a purple "pairing" pill, the time left and the Pair item.
  */
-export function clawdBlock(status, now = new Date()) {
+export function clawdBlock(status, now = new Date(), elapsedS = 0) {
     void now;
     const none = {title: 'Clawd', pill: null, rows: [], hint: '', showPair: false};
     if (!status)
@@ -213,13 +212,16 @@ export function clawdBlock(status, now = new Date()) {
     switch (status.link) {
     case 'connected': {
         const age = status.last_usage_age_s ?? -1;
+        const left = Math.max(0, (status.pairing_left_s ?? 0) - Math.floor(elapsedS));
         return {
-            ...none, title: 'Clawd', pill: {text: 'connected', kind: 'ok'},
+            ...none, title: 'Clawd',
+            pill: left > 0 ? {text: 'pairing', kind: 'pair'} : {text: 'connected', kind: 'ok'},
             rows: [
                 {key: 'Battery', value: batteryText(status), icon: batteryIcon(status)},
-                {key: 'State', value: stateText(status)},
+                {key: 'State', value: left > 0 ? `pairing window · ${clockLeft(left)} left` : stateText(status)},
                 {key: 'Showing', value: age < 0 ? 'no numbers yet' : `numbers from ${formatAge(age)}`},
             ],
+            showPair: left > 0,
         };
     }
     case 'unpaired':

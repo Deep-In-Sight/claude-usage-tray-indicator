@@ -149,3 +149,8 @@
 .claude-usage-clawd-usage-key {
     width: 78px;
 }
+
+.claude-usage-pill.pair {
+    background-color: #9141ac;
+    color: #ffffff;
+}

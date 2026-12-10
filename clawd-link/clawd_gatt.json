@@ -4,7 +4,7 @@
   "service": "c1a0d000-7c1e-4b8a-9f2d-3a6e5c4b2a10",
   "characteristics": {
     "usage":   {"uuid": "c1a0d001-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "write", "len": 18},
-    "status":  {"uuid": "c1a0d002-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "read+notify", "len": 15},
+    "status":  {"uuid": "c1a0d002-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "read+notify", "len": 17},
     "request": {"uuid": "c1a0d003-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "notify", "len": 1},
     "time":    {"uuid": "c1a0d004-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "write", "len": 4},
     "frame":   {"uuid": "c1a0d005-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "read+notify", "len": 66}
@@ -32,11 +32,12 @@
       {"off": 7,  "len": 1, "name": "battery_pct", "note": "255 unknown"},
       {"off": 8,  "len": 2, "name": "battery_mv", "note": "0 unknown"},
       {"off": 10, "len": 1, "name": "flags", "note": "bit0 on_usb, bit1 charging, bit2 charged"},
-      {"off": 11, "len": 4, "name": "last_usage_age_s", "note": "0xFFFFFFFF = never"}
+      {"off": 11, "len": 4, "name": "last_usage_age_s", "note": "0xFFFFFFFF = never"},
+      {"off": 15, "len": 2, "name": "pairing_left_s", "note": "u16, seconds left of the pairing window, 0 = closed; optional: decoders accept 15 bytes (= 0) or 17"}
     ],
     "request": "1 byte: 1 = please refresh",
     "time": "u32 unix seconds",
-    "frame": "66 bytes: 22 x RGB, chain order eye_l, eye_r, top 1-10, bottom 1-10 (segment 1 = leftmost), values after brightness scaling; notified on change, at most ~5 per second"
+    "frame": "66 bytes: 22 x RGB, chain order eye_l, eye_r, top 1-10, bottom 1-10 (segment 1 = leftmost), FULL-SCALE colours as the renderer produces them, before Clawd's global brightness step (draw them as they are); notified on change, at most ~5 per second"
   },
   "vectors": [
     {
@@ -65,6 +66,13 @@
       "status_hex": "01010203000100ff000001ffffffff",
       "status": {"fw": [1, 2, 3], "board": 0, "mode": 1, "power": 0, "battery_pct": 255, "battery_mv": 0,
                  "on_usb": true, "charging": false, "charged": false, "last_usage_age_s": 4294967295}
+    },
+    {
+      "name": "status_pairing_window_open",
+      "status_hex": "01010203000000500f0f01ffffffff7800",
+      "status": {"fw": [1, 2, 3], "board": 0, "mode": 0, "power": 0, "battery_pct": 80, "battery_mv": 3855,
+                 "on_usb": true, "charging": false, "charged": false, "last_usage_age_s": 4294967295,
+                 "pairing_left_s": 120}
     }
   ],
   "rounding": [
