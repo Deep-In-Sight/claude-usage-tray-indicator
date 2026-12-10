@@ -225,18 +225,23 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_auth_failure_on_greet_write_is_bounded(self):
         self.t.keep_bond = True
+        self.t.write_error = AuthError("enc")       # first greet write ("time")
         await self.start()
-        self.t.write_error = AuthError("enc")
-        self.t.connected = False
-        await self.link.push_usage(U, 100.0)
+        self.assertEqual(self.link.status["link"], "unpaired")
+        self.assertEqual(self.t.removed, ["AA:BB"])
+        self.assertEqual(self.t.connect_calls, 1)
         await settle()
-        calls = self.t.connect_calls
+        self.assertEqual(self.t.connect_calls, 1)    # no hot loop without a tick
+        self.assertEqual(self.sleep.durations, [5.0])
+        self.sleep.tick()
         await settle()
-        self.assertEqual(self.t.connect_calls, calls)
+        self.assertEqual(self.t.connect_calls, 2)    # exactly one retry per tick
+        self.assertEqual(self.link.status["link"], "connected")
 
     async def test_unexpected_exception_does_not_kill_run(self):
         self.t.find_error = RuntimeError("dbus exploded")
-        await self.start()
+        with self.assertLogs("clawd_link", level="ERROR"):
+            await self.start()
         self.assertFalse(self.task.done())
         self.assertEqual(self.link.status["link"], "away")
         self.sleep.tick()

@@ -169,9 +169,6 @@ class Link:
             except Exception as e:
                 self._set_link("unpaired" if not self._address else "away")
                 return str(e) or e.__class__.__name__
-            except Exception as e:
-                self._set_link("unpaired")
-                return str(e) or e.__class__.__name__
             self._set_link("away")
             return "ok"
         finally:

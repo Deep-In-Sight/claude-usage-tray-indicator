@@ -1,0 +1,13 @@
+[Unit]
+Description=Clawd BLE link helper (Claude usage gadget)
+After=bluetooth.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/clawd-link/venv/bin/python -m clawd_link
+WorkingDirectory=%h/.local/share/clawd-link
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
