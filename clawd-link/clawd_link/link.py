@@ -249,6 +249,7 @@ class Link:
                     await self._nap_backoff()
         finally:
             # cancelled (or crashed): never leave the BLE link up
+            self._cancel_restart_timer()
             async with self._lock:
                 await self._drop()
 

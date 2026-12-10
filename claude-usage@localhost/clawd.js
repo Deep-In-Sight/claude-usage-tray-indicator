@@ -215,11 +215,12 @@ export const AWAY_STATES = {
  * carry a battery icon name) and a dim hint under the values. `status` is the
  * helper's Status dict or null. A connected Clawd with its pairing window open
  * (pairing_left_s > 0, counted down by elapsedS seconds since the status
- * arrived) shows a purple "pairing" pill, the time left and the Pair item.
+ * arrived) shows a purple "pairing" pill and the time left, no Pair item.
+ * showBlock false (not paired): only the Pair button shows, no figure, pill or rows.
  */
 export function clawdBlock(status, now = new Date(), elapsedS = 0) {
     void now;
-    const none = {title: 'Clawd', pill: null, rows: [], hint: '', showPair: false};
+    const none = {title: 'Clawd', pill: null, rows: [], hint: '', showPair: false, showBlock: true};
     if (!status)
         return {...none, title: 'Clawd link not running'};
     switch (status.link) {
@@ -234,23 +235,27 @@ export function clawdBlock(status, now = new Date(), elapsedS = 0) {
                 {key: 'State', value: left > 0 ? `pairing window · ${clockLeft(left)} left` : stateText(status)},
                 {key: 'Showing', value: age < 0 ? 'no numbers yet' : `numbers from ${formatAge(age)}`},
             ],
-            showPair: left > 0,
         };
     }
     case 'unpaired':
-        return {
-            ...none, title: 'Clawd', pill: {text: 'not paired', kind: 'off'},
-            hint: "Hold Clawd's head ~6 s until its eyes turn purple, then click Pair.",
-            showPair: true,
-        };
+        // Nothing to show until paired: the whole Clawd section is the Pair button.
+        return {...none, showBlock: false, showPair: true};
     case 'pairing':
-        return {...none, title: 'Clawd', pill: {text: 'pairing', kind: 'warn'}};
+        // First pairing: no data yet, no second Pair button.
+        return {
+            ...none, title: 'Clawd', pill: {text: 'pairing', kind: 'pair'},
+            hint: "Hold Clawd's head for 6 seconds",
+        };
     default: {   // away, connecting, paused: why Clawd is gone, from the helper's away_reason
         let seen = 'not seen yet';
         if (status.last_seen > 0) {
             seen = formatClock(new Date(status.last_seen * 1000));
             if ((status.battery_pct ?? -1) >= 0)
                 seen += ` · battery ${status.battery_pct}%`;
+        }
+        if (status.link === 'connecting' && !(status.last_seen > 0)) {   // fresh start, not seen yet
+            return {...none, title: 'Clawd', pill: {text: 'Connecting…', kind: 'off'},
+                rows: [{key: 'Last seen', value: seen}]};
         }
         const gone = AWAY_STATES[status.away_reason] ?? AWAY_STATES.out_of_reach;
         return {

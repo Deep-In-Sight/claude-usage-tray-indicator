@@ -19,7 +19,7 @@ const st = extra => ({...base, ...extra});
 
 // -- block text
 {
-    equal(clawdBlock(null, now), {title: 'Clawd link not running', pill: null, rows: [], hint: '', showPair: false},
+    equal(clawdBlock(null, now), {title: 'Clawd link not running', pill: null, rows: [], hint: '', showPair: false, showBlock: true},
         'helper not running');
     equal(linkDot(null), null, 'no dot without the helper');
 
@@ -75,12 +75,19 @@ const st = extra => ({...base, ...extra});
 }
 {
     const b = clawdBlock(st({link: 'unpaired'}), now);
-    equal(b, {title: 'Clawd', pill: {text: 'not paired', kind: 'off'}, rows: [],
-        hint: "Hold Clawd's head ~6 s until its eyes turn purple, then click Pair.", showPair: true},
-    'unpaired');
+    equal(b, {title: 'Clawd', pill: null, rows: [], hint: '', showPair: true, showBlock: false},
+        'unpaired: only the Pair button');
     equal(linkDot(st({link: 'unpaired'})), null, 'unpaired: no dot');
-    equal(clawdBlock(st({link: 'pairing'}), now).pill.text, 'pairing', 'pairing pill');
-    equal(clawdBlock(st({link: 'pairing'}), now).showPair, false, 'pairing: no second Pair');
+    equal(clawdBlock(st({link: 'pairing'}), now),
+        {title: 'Clawd', pill: {text: 'pairing', kind: 'pair'}, rows: [],
+            hint: "Hold Clawd's head for 6 seconds", showPair: false, showBlock: true},
+        'first pairing: pill + hint, no rows, no Pair');
+    {
+        const c = clawdBlock(st({link: 'connecting', last_seen: 0}), now);
+        equal([c.pill, c.hint], [{text: 'Connecting…', kind: 'off'}, ''], 'fresh start connecting');
+        const c2 = clawdBlock(st({link: 'connecting', last_seen: 1765000000}), now);
+        equal(c2.pill.text, 'out of reach', 'connecting after having seen it: not "Connecting"');
+    }
 }
 
 // -- account state
@@ -208,7 +215,7 @@ const st = extra => ({...base, ...extra});
     const b = clawdBlock(open, now, 0);
     equal(b.pill, {text: 'pairing', kind: 'pair'}, 'pairing pill');
     equal(b.rows[1], {key: 'State', value: 'pairing window · 1:42 left'}, 'time left');
-    equal(b.showPair, true, 'Pair item shown');
+    equal(b.showPair, false, 'no Pair item while connected');
     equal(clawdBlock(open, now, 3.9).rows[1].value, 'pairing window · 1:39 left', 'counts down locally');
     equal(clawdBlock(open, now, 5).rows[1].value, 'pairing window · 1:37 left', 'zero-padded seconds');
     equal(clawdBlock(st({pairing_left_s: 65}), now, 5).rows[1].value, 'pairing window · 1:00 left', 'minute');

@@ -78,15 +78,28 @@ While Clawd is connected the card keeps only its "Weekly usage" header row:
 the bars give way to a big Clawd that mirrors its 22 LEDs (the helper reads
 and subscribes to the `frame` characteristic), with the two usage lines under
 it. Firmware without that characteristic just shows the figure with its LEDs
-off. When Clawd is asleep, not paired or the helper is not running, the normal
-bars show and the figure is dimmed.
+off. In any other state (not connected, not paired, helper not running) the normal
+bars show; a Clawd that is not paired shows only a "Pair Clawd" button, and
+while pairing for the first time the figure is dimmed with a purple "pairing"
+pill and "Hold Clawd's head for 6 seconds".
+
+When the Bluetooth link is gone the pill says why (the status byte `bye_reason`,
+sent just before Clawd leaves on purpose):
+
+| Pill | Meaning |
+|---|---|
+| asleep | Clawd went to sleep: tap it to wake it. |
+| on Wi-Fi | Clawd switched to standalone mode and fetches usage itself. |
+| in setup | Clawd's setup hotspot is open. |
+| restarting | Clawd is restarting; becomes "out of reach" after 60 s. |
+| out of reach | Link lost without a goodbye: off, out of battery or too far away. |
 
 | What you see | Meaning |
 |---|---|
 | Green dot on the top-bar icon | Clawd is connected. |
-| Grey dot | Clawd is paired but asleep or out of range. |
+| Grey dot | Clawd is paired but not connected (asleep, on Wi-Fi, in setup, restarting or out of range). |
 | No dot | Helper not running, or no Clawd paired. |
-| "Pair Clawd…" | No Clawd paired: hold its head ~6 s until the eyes turn purple, then click it. |
+| "Pair Clawd" | No Clawd paired: hold its head ~6 s until the eyes turn purple, then click it. |
 
 ## How it works
 

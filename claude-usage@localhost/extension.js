@@ -168,7 +168,8 @@ class UsageIndicator extends PanelMenu.Button {
         this.menu.box.add_child(card);
 
         // -- Clawd block: status from the clawd-link helper
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this._clawdSep = new PopupMenu.PopupSeparatorMenuItem();
+        this.menu.addMenuItem(this._clawdSep);
         this._clawdBox = new St.BoxLayout({vertical: true, style_class: 'claude-usage-clawd',
             width: BAR_WIDTH + 24});     // as wide as the card: long hints wrap, never widen the menu
         // Figure on the left, status pill and info rows on its right.
@@ -199,7 +200,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._usageBox = new St.BoxLayout({vertical: true, style_class: 'claude-usage-clawd-usage'});
         this._clawdBox.add_child(this._usageBox);
         this.menu.box.add_child(this._clawdBox);
-        this._pairItem = new PopupMenu.PopupMenuItem('Pair Clawd…');
+        this._pairItem = new PopupMenu.PopupMenuItem('Pair Clawd');
         this._pairItem.connect('activate', () => this._clawdPair());
         this.menu.addMenuItem(this._pairItem);
         this._clawdStatus = null;   // the helper's Status dict, null while it is not running
@@ -410,6 +411,7 @@ class UsageIndicator extends PanelMenu.Button {
         const hint = [block.hint];
         if (this._clawdNote && this._clawdStatus?.link !== 'connected')
             hint.push(this._clawdNote);
+        this._clawdBox.visible = block.showBlock;
         this._clawdTitle.text = block.title;
         this._clawdPill.visible = block.pill !== null;
         for (const cls of ['ok', 'off', 'warn', 'pair', 'info'])
@@ -435,6 +437,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._clawdLines.visible = lines.length > 0;
         this._figure.queue_repaint();
         this._pairItem.visible = block.showPair;
+        this._clawdSep.visible = block.showBlock;
         this._pairTick();
         const dot = linkDot(this._clawdStatus);
         this._dot.visible = dot !== null;

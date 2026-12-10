@@ -8,7 +8,7 @@ block in each state without Bluetooth or a Clawd:
         dev/preview_shell.sh dev/out/clawd-connected.png
 
 States: connected | pairing (connected, pairing window open) | away (no reason) | asleep |
-standalone | setup | restarting | out_of_reach | unpaired. PushUsage calls are printed.
+standalone | setup | restarting | out_of_reach | unpaired | pairing_first | connecting. PushUsage calls are printed.
 The connected state serves a sample LED frame (45 % / 9 % used, white eyes, dim
 desk brightness) through the Frame property; set FAKE_NO_FRAME=1 to behave like
 old firmware without the characteristic (Frame stays empty).
@@ -38,6 +38,8 @@ STATES = {
                          last_usage_age_s=-1, last_seen=int(time.time()) - 3 * 3600),
     "pairing": dict(link="connected", battery_pct=82, on_usb=False, last_usage_age_s=180,
                     pairing_left_s=102),
+    "pairing_first": dict(link="pairing", battery_pct=-1, on_usb=False, last_usage_age_s=-1, last_seen=0),
+    "connecting": dict(link="connecting", battery_pct=-1, on_usb=False, last_usage_age_s=-1, last_seen=0),
     "unpaired": dict(link="unpaired", battery_pct=-1, on_usb=False, last_usage_age_s=-1),
 }
 
