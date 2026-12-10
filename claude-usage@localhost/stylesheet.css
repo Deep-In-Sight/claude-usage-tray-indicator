@@ -83,3 +83,50 @@
     padding: 4px 12px 6px 12px;
     spacing: 2px;
 }
+
+.claude-usage-clawd-head {
+    spacing: 8px;
+}
+
+.claude-usage-pill {
+    font-size: 0.85em;
+    font-weight: bold;
+    padding: 0 7px;
+    border-radius: 9px;
+}
+
+.claude-usage-pill.ok {
+    background-color: #26a269;
+    color: #ffffff;
+}
+
+.claude-usage-pill.off {
+    background-color: #666666;
+    color: #dddddd;
+}
+
+.claude-usage-pill.warn {
+    background-color: #c64600;
+    color: #ffffff;
+}
+
+.claude-usage-clawd-rows {
+    spacing: 3px;
+    padding-top: 4px;
+}
+
+.claude-usage-clawd-row {
+    spacing: 6px;
+}
+
+.claude-usage-clawd-key {
+    width: 66px;
+}
+
+.claude-usage-clawd-batt {
+    icon-size: 16px;
+}
+
+.claude-usage-clawd-hint {
+    padding-left: 72px;
+}

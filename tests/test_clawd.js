@@ -18,43 +18,52 @@ const st = extra => ({...base, ...extra});
 
 // -- block text
 {
-    equal(clawdBlock(null, now), {title: 'Clawd link not running', lines: [], showPair: false},
+    equal(clawdBlock(null, now), {title: 'Clawd link not running', pill: null, rows: [], hint: '', showPair: false},
         'helper not running');
     equal(linkDot(null), null, 'no dot without the helper');
 
     const b = clawdBlock(st({}), now);
-    equal(b.title, 'Clawd connected', 'connected title');
-    equal(b.lines, ['Battery 82% · on battery', 'State awake · BLE mode', 'Showing numbers from 2 min ago'],
-        'connected lines');
+    equal(b.title, 'Clawd', 'connected title');
+    equal(b.pill, {text: 'connected', kind: 'ok'}, 'connected pill');
+    equal(b.rows, [
+        {key: 'Battery', value: '82% · on battery', icon: 'battery-level-80-symbolic'},
+        {key: 'State', value: 'awake · BLE mode'},
+        {key: 'Showing', value: 'numbers from 2 min ago'},
+    ], 'connected rows');
     equal(b.showPair, false, 'connected: no Pair');
     equal(linkDot(st({})), 'connected', 'connected dot');
 
-    const first = extra => clawdBlock(st(extra), now).lines[0];
-    equal(first({on_usb: true, charging: true}), 'Battery 82% · charging', 'charging');
-    equal(first({on_usb: true, charged: true}), 'Battery 82% · charged', 'charged');
-    equal(first({on_usb: true, battery_pct: -1}), 'Battery unknown · on USB', 'unknown battery on USB');
-    equal(clawdBlock(st({last_usage_age_s: -1}), now).lines[2], 'No numbers on Clawd yet',
+    const bat = extra => clawdBlock(st(extra), now).rows[0];
+    equal(bat({on_usb: true, charging: true}),
+        {key: 'Battery', value: '82% · charging', icon: 'battery-level-80-charging-symbolic'}, 'charging');
+    equal(bat({on_usb: true, charged: true, battery_pct: 100}),
+        {key: 'Battery', value: '100% · charged', icon: 'battery-level-100-charged-symbolic'}, 'charged');
+    equal(bat({on_usb: true, battery_pct: -1}),
+        {key: 'Battery', value: 'unknown · on USB', icon: 'battery-missing-symbolic'}, 'unknown battery on USB');
+    equal(bat({battery_pct: 4}).icon, 'battery-level-0-symbolic', 'near-empty icon');
+    equal(clawdBlock(st({last_usage_age_s: -1}), now).rows[2].value, 'no numbers yet',
         'no numbers received yet');
 }
 {
     const seen = Math.floor(new Date(2026, 11, 10, 17, 40, 0).getTime() / 1000);
     for (const link of ['away', 'connecting', 'paused']) {
         const b = clawdBlock(st({link, last_seen: seen, battery_pct: 78}), now);
-        equal(b.title, 'Clawd asleep', `${link} title`);
-        equal(b.lines, ['Last seen 17:40 · battery 78%', 'Pat its head to wake it'], `${link} lines`);
+        equal(b.pill, {text: 'asleep', kind: 'off'}, `${link} pill`);
+        equal(b.rows, [{key: 'Last seen', value: '17:40 · battery 78%'}], `${link} rows`);
+        equal(b.hint, 'Pat its head to wake it', `${link} hint`);
         equal(b.showPair, false, `${link}: no Pair`);
         equal(linkDot(st({link})), 'away', `${link} dot`);
     }
-    equal(clawdBlock(st({link: 'away', last_seen: 0, battery_pct: -1}), now).lines[0],
-        'Not seen yet', 'away and never seen');
+    equal(clawdBlock(st({link: 'away', last_seen: 0, battery_pct: -1}), now).rows[0].value,
+        'not seen yet', 'away and never seen');
 }
 {
     const b = clawdBlock(st({link: 'unpaired'}), now);
-    equal(b, {title: 'Clawd not paired',
-        lines: ["Hold Clawd's head ~6 s until its eyes turn purple, then click Pair."], showPair: true},
+    equal(b, {title: 'Clawd', pill: {text: 'not paired', kind: 'off'}, rows: [],
+        hint: "Hold Clawd's head ~6 s until its eyes turn purple, then click Pair.", showPair: true},
     'unpaired');
     equal(linkDot(st({link: 'unpaired'})), null, 'unpaired: no dot');
-    equal(clawdBlock(st({link: 'pairing'}), now).title, 'Pairing…', 'pairing title');
+    equal(clawdBlock(st({link: 'pairing'}), now).pill.text, 'pairing', 'pairing pill');
     equal(clawdBlock(st({link: 'pairing'}), now).showPair, false, 'pairing: no second Pair');
 }
 

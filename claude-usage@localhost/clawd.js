@@ -56,53 +56,77 @@ export function linkDot(status) {
     return status.link === 'connected' ? 'connected' : 'away';
 }
 
-function batteryLine(s) {
+/** GNOME symbolic icon for the battery: level in steps of 10, 'missing' when unknown. */
+export function batteryIcon(s) {
     const pct = s.battery_pct ?? -1;
     if (pct < 0)
-        return s.on_usb ? 'Battery unknown · on USB' : 'Battery unknown';
+        return 'battery-missing-symbolic';
+    const level = Math.min(100, Math.round(pct / 10) * 10);
+    if (s.on_usb && s.charged)
+        return 'battery-level-100-charged-symbolic';
+    if (s.on_usb && s.charging)
+        return `battery-level-${level}-charging-symbolic`;
+    return `battery-level-${level}-symbolic`;
+}
+
+function batteryText(s) {
+    const pct = s.battery_pct ?? -1;
+    if (pct < 0)
+        return s.on_usb ? 'unknown · on USB' : 'unknown';
     let how = 'on battery';
     if (s.on_usb)
         how = s.charged ? 'charged' : s.charging ? 'charging' : 'on USB';
-    return `Battery ${pct}% · ${how}`;
+    return `${pct}% · ${how}`;
 }
 
-function stateLine(s) {
+function stateText(s) {
     const power = (s.power || 'awake').replace(/_/g, ' ');
     const mode = s.mode === 'standalone' ? 'standalone' : 'BLE';
-    return `State ${power} · ${mode} mode`;
+    return `${power} · ${mode} mode`;
 }
 
-/** The card's Clawd block: {title, lines, showPair}. `status` is the helper's Status dict or null. */
+/**
+ * The card's Clawd block, as in the mockup: a heading with a status pill
+ * (kind 'ok' green | 'off' grey | 'warn' orange), key/value rows (a row may
+ * carry a battery icon name) and a dim hint under the values. `status` is the
+ * helper's Status dict or null.
+ */
 export function clawdBlock(status, now = new Date()) {
     void now;
+    const none = {title: 'Clawd', pill: null, rows: [], hint: '', showPair: false};
     if (!status)
-        return {title: 'Clawd link not running', lines: [], showPair: false};
+        return {...none, title: 'Clawd link not running'};
     switch (status.link) {
     case 'connected': {
         const age = status.last_usage_age_s ?? -1;
         return {
-            title: 'Clawd connected',
-            lines: [batteryLine(status), stateLine(status),
-                age < 0 ? 'No numbers on Clawd yet' : `Showing numbers from ${formatAge(age)}`],
-            showPair: false,
+            ...none, title: 'Clawd', pill: {text: 'connected', kind: 'ok'},
+            rows: [
+                {key: 'Battery', value: batteryText(status), icon: batteryIcon(status)},
+                {key: 'State', value: stateText(status)},
+                {key: 'Showing', value: age < 0 ? 'no numbers yet' : `numbers from ${formatAge(age)}`},
+            ],
         };
     }
     case 'unpaired':
         return {
-            title: 'Clawd not paired',
-            lines: ["Hold Clawd's head ~6 s until its eyes turn purple, then click Pair."],
+            ...none, title: 'Clawd', pill: {text: 'not paired', kind: 'off'},
+            hint: "Hold Clawd's head ~6 s until its eyes turn purple, then click Pair.",
             showPair: true,
         };
     case 'pairing':
-        return {title: 'Pairing…', lines: [], showPair: false};
+        return {...none, title: 'Clawd', pill: {text: 'pairing', kind: 'warn'}};
     default: {   // away, connecting, paused
-        let seen = 'Not seen yet';
+        let seen = 'not seen yet';
         if (status.last_seen > 0) {
-            seen = `Last seen ${formatClock(new Date(status.last_seen * 1000))}`;
+            seen = formatClock(new Date(status.last_seen * 1000));
             if ((status.battery_pct ?? -1) >= 0)
                 seen += ` · battery ${status.battery_pct}%`;
         }
-        return {title: 'Clawd asleep', lines: [seen, 'Pat its head to wake it'], showPair: false};
+        return {
+            ...none, title: 'Clawd', pill: {text: 'asleep', kind: 'off'},
+            rows: [{key: 'Last seen', value: seen}], hint: 'Pat its head to wake it',
+        };
     }
     }
 }

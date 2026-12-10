@@ -168,9 +168,16 @@ class UsageIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._clawdBox = new St.BoxLayout({vertical: true, style_class: 'claude-usage-clawd',
             width: BAR_WIDTH + 24});     // as wide as the card: long hints wrap, never widen the menu
-        this._clawdTitle = new St.Label({style_class: 'claude-usage-name'});
-        this._clawdBox.add_child(this._clawdTitle);
-        this._clawdLines = new St.Label({style_class: 'claude-usage-small', opacity: DIM_OPACITY});
+        const clawdHead = new St.BoxLayout({style_class: 'claude-usage-clawd-head'});
+        this._clawdTitle = new St.Label({style_class: 'claude-usage-name', y_align: Clutter.ActorAlign.CENTER});
+        clawdHead.add_child(this._clawdTitle);
+        this._clawdPill = new St.Label({style_class: 'claude-usage-pill', y_align: Clutter.ActorAlign.CENTER});
+        clawdHead.add_child(this._clawdPill);
+        this._clawdBox.add_child(clawdHead);
+        this._clawdRows = new St.BoxLayout({vertical: true, style_class: 'claude-usage-clawd-rows'});
+        this._clawdBox.add_child(this._clawdRows);
+        this._clawdLines = new St.Label({style_class: 'claude-usage-small claude-usage-clawd-hint',
+            opacity: DIM_OPACITY});
         this._clawdLines.clutter_text.line_wrap = true;
         this._clawdBox.add_child(this._clawdLines);
         this.menu.box.add_child(this._clawdBox);
@@ -306,10 +313,30 @@ class UsageIndicator extends PanelMenu.Button {
 
     _renderClawd() {
         const block = clawdBlock(this._clawdStatus, new Date());
-        const lines = [...block.lines];
+        const hint = [block.hint];
         if (this._clawdNote && this._clawdStatus?.link !== 'connected')
-            lines.push(this._clawdNote);
+            hint.push(this._clawdNote);
         this._clawdTitle.text = block.title;
+        this._clawdPill.visible = block.pill !== null;
+        for (const cls of ['ok', 'off', 'warn'])
+            this._clawdPill.remove_style_class_name(cls);
+        if (block.pill) {
+            this._clawdPill.text = block.pill.text;
+            this._clawdPill.add_style_class_name(block.pill.kind);
+        }
+        this._clawdRows.destroy_all_children();
+        this._clawdRows.visible = block.rows.length > 0;
+        for (const r of block.rows) {
+            const row = new St.BoxLayout({style_class: 'claude-usage-clawd-row'});
+            row.add_child(new St.Label({text: r.key, style_class: 'claude-usage-small claude-usage-clawd-key',
+                opacity: DIM_OPACITY, y_align: Clutter.ActorAlign.CENTER}));
+            if (r.icon)
+                row.add_child(new St.Icon({icon_name: r.icon, style_class: 'claude-usage-clawd-batt',
+                    y_align: Clutter.ActorAlign.CENTER}));
+            row.add_child(new St.Label({text: r.value, y_align: Clutter.ActorAlign.CENTER}));
+            this._clawdRows.add_child(row);
+        }
+        const lines = hint.filter(l => l);
         this._clawdLines.text = lines.join('\n');
         this._clawdLines.visible = lines.length > 0;
         this._pairItem.visible = block.showPair;
