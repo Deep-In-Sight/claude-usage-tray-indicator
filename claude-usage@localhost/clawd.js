@@ -209,6 +209,11 @@ export const AWAY_STATES = {
     out_of_reach: {pill: 'out of reach', kind: 'off', hint: 'Off, out of battery or too far away'},
 };
 
+/** The grey line under "Pair Clawd" after Pair() failed; reply = the helper's text. */
+export function pairFailNote(reply) {
+    return `Pairing failed: ${String(reply).replace(/[.\s]+$/, '')}. Try again.`;
+}
+
 /**
  * The card's Clawd block, as in the mockup: a heading with a status pill
  * (kind 'ok' green | 'off' grey | 'warn' orange), key/value rows (a row may
@@ -216,9 +221,10 @@ export const AWAY_STATES = {
  * helper's Status dict or null. A connected Clawd with its pairing window open
  * (pairing_left_s > 0, counted down by elapsedS seconds since the status
  * arrived) shows a purple "pairing" pill and the time left, no Pair item.
+ * pairTapped (not paired, Pair just tapped) shows the first-pairing card before the helper says so.
  * showBlock false (not paired): only the Pair button shows, no figure, pill or rows.
  */
-export function clawdBlock(status, now = new Date(), elapsedS = 0) {
+export function clawdBlock(status, now = new Date(), elapsedS = 0, pairTapped = false) {
     void now;
     const none = {title: 'Clawd', pill: null, rows: [], hint: '', showPair: false, showBlock: true};
     if (!status)
@@ -238,6 +244,8 @@ export function clawdBlock(status, now = new Date(), elapsedS = 0) {
         };
     }
     case 'unpaired':
+        if (pairTapped)     // "Pair Clawd" was just tapped: show the first-pairing card at once
+            return clawdBlock({...status, link: 'pairing'}, now);
         // Nothing to show until paired: the whole Clawd section is the Pair button.
         return {...none, showBlock: false, showPair: true};
     case 'pairing':

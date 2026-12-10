@@ -36,7 +36,7 @@ import {
     SIGN_IN_EXPIRED, barFraction, formatPercent, formatReset, formatUpdated, levelOf, parseLimits,
 } from './usage.js';
 import {
-    FIGURE_SIZE, cardLayout, clawdBlock, figureBody, figureShapes, frameLeds, linkDot,
+    FIGURE_SIZE, cardLayout, clawdBlock, pairFailNote, figureBody, figureShapes, frameLeds, linkDot,
     shouldFetchOnRequest, usageArgs,
 } from './clawd.js';
 
@@ -201,8 +201,16 @@ class UsageIndicator extends PanelMenu.Button {
         this._clawdBox.add_child(this._usageBox);
         this.menu.box.add_child(this._clawdBox);
         this._pairItem = new PopupMenu.PopupMenuItem('Pair Clawd');
-        this._pairItem.connect('activate', () => this._clawdPair());
+        // Tapping it must not close the menu: the card switches to "pairing" and a
+        // failure is shown right under the button.
+        this._pairItem.activate = () => this._clawdPair();
         this.menu.addMenuItem(this._pairItem);
+        this._pairNote = new PopupMenu.PopupMenuItem('', {reactive: false, can_focus: false});
+        this._pairNote.label.add_style_class_name('claude-usage-small');
+        this._pairNote.label.opacity = DIM_OPACITY;
+        this._pairNote.visible = false;
+        this.menu.addMenuItem(this._pairNote);
+        this._pairTapped = false;   // Pair Clawd tapped, reply not in yet
         this._clawdStatus = null;   // the helper's Status dict, null while it is not running
         this._clawdNote = null;     // reply of the last Pair() call
         this._clawdProxy = null;
@@ -220,8 +228,11 @@ class UsageIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._quitItem);
 
         this.menu.connect('open-state-changed', (_menu, open) => {
-            if (!open)
+            if (!open) {
+                this._clawdNote = null;     // a failure note lasts until the next tap or menu close
+                this._render();
                 return;
+            }
             this._growBars();
             this._loadAccounts();
             this._queryNow();
@@ -378,25 +389,29 @@ class UsageIndicator extends PanelMenu.Button {
         const proxy = this._clawdProxy;
         if (!proxy?.g_name_owner)
             return;
-        this._clawdNote = 'Looking for Clawd…';
+        this._clawdNote = null;
+        this._pairTapped = true;
         this._render();
         proxy.call('Pair', null, Gio.DBusCallFlags.NONE, PAIR_TIMEOUT_MS, this._cancellable,
             (p, result) => {
+                this._pairTapped = false;
                 try {
-                    this._clawdNote = p.call_finish(result).recursiveUnpack()[0] || null;
+                    const reply = p.call_finish(result).recursiveUnpack()[0] || '';
+                    this._clawdNote = reply === 'ok' || reply === '' ? null : pairFailNote(reply);
                 } catch (e) {
                     if (isCancelled(e))
                         return;
                     if (e instanceof GLib.Error)
                         Gio.DBusError.strip_remote_error(e);
-                    this._clawdNote = `Pairing failed: ${e.message}`;
+                    this._clawdNote = pairFailNote(e.message);
                 }
                 this._clawdGuard(() => this._render());
             });
     }
 
     _renderClawd(layout, now) {
-        const block = clawdBlock(this._clawdStatus, now, (Date.now() - this._clawdStatusAt) / 1000);
+        const block = clawdBlock(this._clawdStatus, now, (Date.now() - this._clawdStatusAt) / 1000,
+            this._pairTapped);
         this._usageBox.destroy_all_children();
         this._usageBox.visible = layout.usageLines.length > 0;
         for (const u of layout.usageLines) {
@@ -409,8 +424,11 @@ class UsageIndicator extends PanelMenu.Button {
             this._usageBox.add_child(row);
         }
         const hint = [block.hint];
-        if (this._clawdNote && this._clawdStatus?.link !== 'connected')
+        const unpaired = this._clawdStatus?.link === 'unpaired';
+        if (this._clawdNote && !unpaired && this._clawdStatus?.link !== 'connected')
             hint.push(this._clawdNote);
+        this._pairNote.label.text = this._clawdNote ?? '';
+        this._pairNote.visible = unpaired && !this._pairTapped && !!this._clawdNote;
         this._clawdBox.visible = block.showBlock;
         this._clawdTitle.text = block.title;
         this._clawdPill.visible = block.pill !== null;

@@ -3,7 +3,7 @@
 // Run from the repo:  gjs -m tests/test_clawd.js
 
 import {
-    FRAME_LEN, accountStateOf, cardLayout, clawdBlock, figureBody, figureShapes, frameLeds, linkDot,
+    FRAME_LEN, accountStateOf, cardLayout, clawdBlock, figureBody, pairFailNote, figureShapes, frameLeds, linkDot,
     shouldFetchOnRequest, usageArgs, usageLines,
 } from '../claude-usage@localhost/clawd.js';
 import {SIGN_IN_EXPIRED, parseLimits} from '../claude-usage@localhost/usage.js';
@@ -78,6 +78,13 @@ const st = extra => ({...base, ...extra});
     equal(b, {title: 'Clawd', pill: null, rows: [], hint: '', showPair: true, showBlock: false},
         'unpaired: only the Pair button');
     equal(linkDot(st({link: 'unpaired'})), null, 'unpaired: no dot');
+    equal(clawdBlock(st({link: 'unpaired'}), now, 0, true), clawdBlock(st({link: 'pairing'}), now),
+        'Pair tapped while still unpaired: first-pairing card at once');
+    equal(clawdBlock(st({link: 'unpaired'}), now, 0, true).showPair, false, 'tapped: no Pair button');
+    equal(clawdBlock(st({link: 'away', away_reason: 'asleep'}), now, 0, true).pill.text, 'asleep',
+        'the tap only matters while unpaired');
+    equal(pairFailNote('Clawd not found'), 'Pairing failed: Clawd not found. Try again.', 'failure note');
+    equal(pairFailNote('Clawd not found.'), 'Pairing failed: Clawd not found. Try again.', 'no double period');
     equal(clawdBlock(st({link: 'pairing'}), now),
         {title: 'Clawd', pill: {text: 'pairing', kind: 'pair'}, rows: [],
             hint: "Hold Clawd's head for 6 seconds", showPair: false, showBlock: true},
