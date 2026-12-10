@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "endianness": "little",
+  "service": "c1a0d000-7c1e-4b8a-9f2d-3a6e5c4b2a10",
+  "characteristics": {
+    "usage":   {"uuid": "c1a0d001-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "write", "len": 18},
+    "status":  {"uuid": "c1a0d002-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "read+notify", "len": 15},
+    "request": {"uuid": "c1a0d003-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "notify", "len": 1},
+    "time":    {"uuid": "c1a0d004-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "write", "len": 4}
+  },
+  "standard": {
+    "battery_service": "0x180F",
+    "battery_level": "0x2A19"
+  },
+  "layouts": {
+    "usage": [
+      {"off": 0,  "len": 1, "name": "version", "note": "= 1"},
+      {"off": 1,  "len": 1, "name": "flags", "note": "bit0 fable_present, bits1-2 account_state (0 ok, 1 signed_out, 2 unreachable)"},
+      {"off": 2,  "len": 2, "name": "weekly_pct_x10", "note": "u16, saturates at 65535; x10 = int(pct*10+0.5)"},
+      {"off": 4,  "len": 4, "name": "weekly_resets", "note": "u32 unix seconds"},
+      {"off": 8,  "len": 2, "name": "fable_pct_x10", "note": "u16"},
+      {"off": 10, "len": 4, "name": "fable_resets", "note": "u32 unix seconds"},
+      {"off": 14, "len": 4, "name": "age_s", "note": "u32"}
+    ],
+    "status": [
+      {"off": 0,  "len": 1, "name": "version", "note": "= 1"},
+      {"off": 1,  "len": 3, "name": "fw", "note": "major, minor, patch"},
+      {"off": 4,  "len": 1, "name": "board_id"},
+      {"off": 5,  "len": 1, "name": "mode", "note": "0 ble, 1 standalone"},
+      {"off": 6,  "len": 1, "name": "power", "note": "0 awake, 1 going_to_sleep"},
+      {"off": 7,  "len": 1, "name": "battery_pct", "note": "255 unknown"},
+      {"off": 8,  "len": 2, "name": "battery_mv", "note": "0 unknown"},
+      {"off": 10, "len": 1, "name": "flags", "note": "bit0 on_usb, bit1 charging, bit2 charged"},
+      {"off": 11, "len": 4, "name": "last_usage_age_s", "note": "0xFFFFFFFF = never"}
+    ],
+    "request": "1 byte: 1 = please refresh",
+    "time": "u32 unix seconds"
+  },
+  "vectors": [
+    {
+      "name": "normal",
+      "usage_hex": "0101d002805d4a699a01805d4a6978000000",
+      "usage": {"weekly_x10": 720, "weekly_resets": 1766481280, "fable_present": true, "fable_x10": 410,
+                "fable_resets": 1766481280, "account": 0, "age_s": 120}
+    },
+    {
+      "name": "fable_absent_signed_out",
+      "usage_hex": "0102e803805d4a690000000000001e000000",
+      "usage": {"weekly_x10": 1000, "weekly_resets": 1766481280, "fable_present": false, "fable_x10": 0,
+                "fable_resets": 0, "account": 1, "age_s": 30}
+    },
+    {
+      "name": "percent_over_100_saturates",
+      "usage_hex": "0101ffff805d4a691304805d4a692c010000",
+      "weekly_pct_input": 7000.0,
+      "usage": {"weekly_x10": 65535, "weekly_resets": 1766481280, "fable_present": true, "fable_x10": 1043,
+                "fable_resets": 1766481280, "account": 0, "age_s": 300}
+    }
+  ],
+  "status_vectors": [
+    {
+      "name": "status_unknown_battery",
+      "status_hex": "01010203000100ff000001ffffffff",
+      "status": {"fw": [1, 2, 3], "board": 0, "mode": 1, "power": 0, "battery_pct": 255, "battery_mv": 0,
+                 "on_usb": true, "charging": false, "charged": false, "last_usage_age_s": 4294967295}
+    }
+  ],
+  "rounding": [
+    {"pct": 104.26, "x10": 1043},
+    {"pct": -5.0, "x10": 0},
+    {"pct": 7000.0, "x10": 65535}
+  ]
+}
