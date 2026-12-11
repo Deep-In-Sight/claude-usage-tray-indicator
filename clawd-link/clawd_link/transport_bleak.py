@@ -54,6 +54,7 @@ class BleakTransport:
         self._cb: Optional[Callable[[str, bytes], None]] = None
         self._sysbus = None
         self._has_frame = False
+        self.has_command = False
 
     # ---- BlueZ helpers -----------------------------------------------------
     async def _system_bus(self):
@@ -113,6 +114,8 @@ class BleakTransport:
             if client.services.get_characteristic(protocol.UUIDS["frame"]) is not None:
                 await client.start_notify(protocol.UUIDS["frame"], self._handler("frame"))
                 self._has_frame = True
+            self.has_command = (client.services.get_characteristic(
+                protocol.UUIDS["command"]) is not None)
         except BaseException as e:
             try:
                 await client.disconnect()
@@ -126,6 +129,7 @@ class BleakTransport:
     async def disconnect(self) -> None:
         c, self._client = self._client, None
         self._has_frame = False
+        self.has_command = False
         if c is not None:
             await c.disconnect()
 

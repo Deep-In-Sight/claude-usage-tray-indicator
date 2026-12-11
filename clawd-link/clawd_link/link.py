@@ -11,6 +11,8 @@ from . import protocol
 
 RETRY_S = 5.0
 BACKOFF_MAX_S = 30.0
+COMMAND_TIMEOUT_S = 2.0
+CMD_SLEEP = b"\x01"
 KEEPALIVE_S = 30.0
 PAIR_WINDOW_S = 120.0
 RESTART_GRACE_S = 60.0
@@ -160,6 +162,15 @@ class Link:
             except Exception:
                 pass
 
+    async def _say_sleep(self):
+        """Tell Clawd the PC is locking (command 1) before we drop; best effort."""
+        if not self._up or not getattr(self._t, "has_command", False):
+            return
+        try:
+            await asyncio.wait_for(self._t.write("command", CMD_SLEEP), COMMAND_TIMEOUT_S)
+        except Exception as e:
+            log.info("sleep command not delivered: %r", e)
+
     async def _fail(self, exc: Exception):
         """A connect/write/read failed. Auth: forget the bond; else: away."""
         self._down.set()
@@ -199,6 +210,7 @@ class Link:
         self._down.set()
         self._kick.set()
         async with self._lock:
+            await self._say_sleep()
             await self._drop()
         self._set_link("paused")
 

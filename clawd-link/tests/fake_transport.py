@@ -48,6 +48,9 @@ class FakeTransport:
         self.cb = None
         self.find_error = None         # raised by find() once
         self.frame_bytes = None        # None = firmware without a frame characteristic
+        self.has_command = False       # firmware with the command characteristic
+        self.order = []                # 'write:<char>' / 'disconnect'
+        self.write_hang = False        # write() never returns
         self.keep_bond = False         # remove_bond does not clear (stale cache)
 
     async def find(self):
@@ -66,15 +69,19 @@ class FakeTransport:
 
     async def disconnect(self):
         self.disconnect_calls += 1
+        self.order.append("disconnect")
         self.connected = False
 
     async def write(self, char, data):
+        if self.write_hang and char == "command":
+            await asyncio.Event().wait()
         if self.write_error is not None:
             e, self.write_error = self.write_error, None
             raise e
         if not self.connected:
             raise LinkError("not connected")
         self.writes.append((char, data))
+        self.order.append("write:" + char)
 
     async def read_status(self):
         return self.status_bytes

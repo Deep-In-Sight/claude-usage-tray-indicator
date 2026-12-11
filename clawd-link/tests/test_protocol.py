@@ -33,7 +33,7 @@ def usage_from_vector(v):
 
 class ProtocolTests(unittest.TestCase):
     def test_uuids(self):
-        self.assertEqual(set(p.UUIDS), {"service", "usage", "status", "request", "time", "frame"})
+        self.assertEqual(set(p.UUIDS), {"service", "usage", "status", "request", "time", "frame", "command"})
         self.assertEqual(p.UUIDS["service"], SPEC["service"])
         for k, c in SPEC["characteristics"].items():
             self.assertEqual(p.UUIDS[k], c["uuid"])

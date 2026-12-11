@@ -7,7 +7,8 @@
     "status":  {"uuid": "c1a0d002-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "read+notify", "len": 18},
     "request": {"uuid": "c1a0d003-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "notify", "len": 1},
     "time":    {"uuid": "c1a0d004-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "write", "len": 4},
-    "frame":   {"uuid": "c1a0d005-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "read+notify", "len": 66}
+    "frame":   {"uuid": "c1a0d005-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "read+notify", "len": 66},
+    "command": {"uuid": "c1a0d006-7c1e-4b8a-9f2d-3a6e5c4b2a10", "dir": "write", "len": 1}
   },
   "standard": {
     "battery_service": "0x180F",
@@ -38,7 +39,8 @@
     ],
     "request": "1 byte: 1 = please refresh",
     "time": "u32 unix seconds",
-    "frame": "66 bytes: 22 x RGB, chain order eye_l, eye_r, top 1-10, bottom 1-10 (segment 1 = leftmost), FULL-SCALE colours as the renderer produces them, before Clawd's global brightness step (draw them as they are); notified on change, at most ~5 per second"
+    "frame": "66 bytes: 22 x RGB, chain order eye_l, eye_r, top 1-10, bottom 1-10 (segment 1 = leftmost), FULL-SCALE colours as the renderer produces them, before Clawd's global brightness step (draw them as they are); notified on change, at most ~5 per second",
+    "command": "1 byte: 1 = sleep now (PC locking)"
   },
   "vectors": [
     {

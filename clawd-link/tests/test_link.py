@@ -100,6 +100,43 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         self.t.notify("request", b"\x00")
         self.assertEqual(self.refreshes, 1)
 
+    async def test_pause_with_command_char_writes_then_disconnects(self):
+        await self.start()
+        self.t.has_command = True
+        self.t.order.clear()
+        await self.link.pause()
+        self.assertEqual(self.t.order, ["write:command", "disconnect"])
+        self.assertEqual(self.t.writes[-1], ("command", b"\x01"))
+        self.assertEqual(self.link.status["link"], "paused")
+
+    async def test_pause_without_command_char_only_disconnects(self):
+        await self.start()
+        self.t.order.clear()
+        await self.link.pause()
+        self.assertEqual(self.t.order, ["disconnect"])
+
+    async def test_pause_command_timeout_still_disconnects(self):
+        from clawd_link import link as linkmod
+        await self.start()
+        self.t.has_command = True
+        self.t.write_hang = True
+        self.t.order.clear()
+        old, linkmod.COMMAND_TIMEOUT_S = linkmod.COMMAND_TIMEOUT_S, 0.05
+        try:
+            await self.link.pause()
+        finally:
+            linkmod.COMMAND_TIMEOUT_S = old
+        self.assertEqual(self.t.order, ["disconnect"])
+        self.assertEqual(self.link.status["link"], "paused")
+
+    async def test_pause_command_error_still_disconnects(self):
+        await self.start()
+        self.t.has_command = True
+        self.t.write_error = LinkError("boom")
+        await self.link.pause()
+        self.assertFalse(self.t.connected)
+        self.assertEqual(self.link.status["link"], "paused")
+
     async def test_pause_disconnects_and_stays_down(self):
         await self.start()
         await self.link.pause()
