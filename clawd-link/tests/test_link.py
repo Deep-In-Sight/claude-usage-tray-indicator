@@ -113,6 +113,30 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.link.status["link"], "away")
         self.assertEqual(self.link.status["away_reason"], "asleep")
 
+    async def test_lock_while_connecting_sends_command_then_drops(self):
+        gate = asyncio.Event()
+        orig = self.t.connect
+
+        async def slow_connect(addr):
+            await gate.wait()
+            await orig(addr)
+        self.t.connect = slow_connect
+        self.t.has_command = True
+        await self.start()
+        self.assertEqual(self.link.status["link"], "connecting")
+        await self.link.pause()
+        gate.set()
+        await settle()
+        self.assertEqual(self.t.order, ["write:command", "disconnect"])
+        self.assertEqual(self.link.status["link"], "paused")
+        self.assertEqual(self.link.status["away_reason"], "asleep")
+
+    async def test_pause_bye_reason_1_seen_marks_asleep(self):
+        await self.start()
+        self.link.status["bye_reason"] = 1     # no command characteristic
+        await self.link.pause()
+        self.assertEqual(self.link.status["away_reason"], "asleep")
+
     async def test_pause_without_command_char_only_disconnects(self):
         await self.start()
         self.t.order.clear()

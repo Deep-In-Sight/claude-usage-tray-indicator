@@ -304,6 +304,10 @@ class Link:
             return
         self._up = True
         if self._paused or self._pairing:
+            if self._paused and await self._say_sleep():
+                # lock arrived while connecting: Clawd still has to sleep
+                self.status["away_reason"] = "asleep"
+                self._emit()
             await self._drop()
             return
         if not await self._greet():
