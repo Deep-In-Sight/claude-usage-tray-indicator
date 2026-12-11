@@ -162,14 +162,16 @@ class Link:
             except Exception:
                 pass
 
-    async def _say_sleep(self):
+    async def _say_sleep(self) -> bool:
         """Tell Clawd the PC is locking (command 1) before we drop; best effort."""
         if not self._up or not getattr(self._t, "has_command", False):
-            return
+            return False
         try:
             await asyncio.wait_for(self._t.write("command", CMD_SLEEP), COMMAND_TIMEOUT_S)
+            return True
         except Exception as e:
             log.info("sleep command not delivered: %r", e)
+            return False
 
     async def _fail(self, exc: Exception):
         """A connect/write/read failed. Auth: forget the bond; else: away."""
@@ -210,9 +212,15 @@ class Link:
         self._down.set()
         self._kick.set()
         async with self._lock:
-            await self._say_sleep()
+            slept = await self._say_sleep() or (self.status.get("bye_reason") == 1
+                                                and self.status.get("link") == "connected")
             await self._drop()
         self._set_link("paused")
+        if slept:
+            # Clawd is asleep: keep saying so across the pause and the resume
+            # until it reconnects (connected clears it)
+            self.status["away_reason"] = "asleep"
+            self._emit()
 
     async def resume(self) -> None:
         if not self._paused:

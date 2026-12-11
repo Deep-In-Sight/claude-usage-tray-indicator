@@ -108,6 +108,10 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.t.order, ["write:command", "disconnect"])
         self.assertEqual(self.t.writes[-1], ("command", b"\x01"))
         self.assertEqual(self.link.status["link"], "paused")
+        self.assertEqual(self.link.status["away_reason"], "asleep")
+        await self.link.resume()
+        self.assertEqual(self.link.status["link"], "away")
+        self.assertEqual(self.link.status["away_reason"], "asleep")
 
     async def test_pause_without_command_char_only_disconnects(self):
         await self.start()
@@ -128,6 +132,7 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
             linkmod.COMMAND_TIMEOUT_S = old
         self.assertEqual(self.t.order, ["disconnect"])
         self.assertEqual(self.link.status["link"], "paused")
+        self.assertEqual(self.link.status["away_reason"], "")
 
     async def test_pause_command_error_still_disconnects(self):
         await self.start()
