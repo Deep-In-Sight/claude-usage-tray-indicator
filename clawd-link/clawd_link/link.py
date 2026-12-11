@@ -53,6 +53,7 @@ class Link:
         self._up = False                         # transport believed connected
         self._address: Optional[str] = None
         self._paused = False
+        self._acked_sleep = False   # sleep command acked: Clawd closes the link itself
         self._backoff = RETRY_S
         self._pairing = False
         transport.on_notify(self._notify)
@@ -173,6 +174,12 @@ class Link:
             log.info("sleep command not delivered: %r", e)
             return False
 
+    async def _drop_acked(self):
+        """Clean up the stale transport after Clawd closed the link on its own."""
+        if self._acked_sleep:
+            self._acked_sleep = False
+            await self._drop()
+
     async def _fail(self, exc: Exception):
         """A connect/write/read failed. Auth: forget the bond; else: away."""
         self._down.set()
@@ -212,9 +219,13 @@ class Link:
         self._down.set()
         self._kick.set()
         async with self._lock:
-            slept = await self._say_sleep() or (self.status.get("bye_reason") == 1
-                                                and self.status.get("link") == "connected")
-            await self._drop()
+            acked = await self._say_sleep()
+            slept = acked or (self.status.get("bye_reason") == 1
+                              and self.status.get("link") == "connected")
+            if acked:
+                self._acked_sleep = True    # Clawd's sleep ends the link: no disconnect from here
+            else:
+                await self._drop()
         self._set_link("paused")
         if slept:
             # Clawd is asleep: keep saying so across the pause and the resume
@@ -227,6 +238,8 @@ class Link:
             return
         self._paused = False
         self._backoff = RETRY_S
+        async with self._lock:
+            await self._drop_acked()
         if self._pairing:
             return
         self._set_link("away")
@@ -305,9 +318,12 @@ class Link:
         self._up = True
         if self._paused or self._pairing:
             if self._paused and await self._say_sleep():
-                # lock arrived while connecting: Clawd still has to sleep
+                # lock arrived while connecting: Clawd still has to sleep, and
+                # its sleep ends the link
+                self._acked_sleep = True
                 self.status["away_reason"] = "asleep"
                 self._emit()
+                return
             await self._drop()
             return
         if not await self._greet():
@@ -319,7 +335,8 @@ class Link:
         self._backoff = RETRY_S
         await self._watch()
         async with self._lock:
-            await self._drop()
+            if not self._acked_sleep:
+                await self._drop()
         if self._runnable.is_set() and self.status["link"] == "away":
             await self._nap(RETRY_S)
 

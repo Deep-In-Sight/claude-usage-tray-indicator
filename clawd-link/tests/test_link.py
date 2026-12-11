@@ -100,12 +100,13 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         self.t.notify("request", b"\x00")
         self.assertEqual(self.refreshes, 1)
 
-    async def test_pause_with_command_char_writes_then_disconnects(self):
+    async def test_pause_with_command_char_writes_and_stays_up(self):
         await self.start()
         self.t.has_command = True
         self.t.order.clear()
         await self.link.pause()
-        self.assertEqual(self.t.order, ["write:command", "disconnect"])
+        self.assertEqual(self.t.order, ["write:command"])
+        self.assertTrue(self.t.connected)       # Clawd's sleep closes the link
         self.assertEqual(self.t.writes[-1], ("command", b"\x01"))
         self.assertEqual(self.link.status["link"], "paused")
         self.assertEqual(self.link.status["away_reason"], "asleep")
@@ -113,7 +114,7 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.link.status["link"], "away")
         self.assertEqual(self.link.status["away_reason"], "asleep")
 
-    async def test_lock_while_connecting_sends_command_then_drops(self):
+    async def test_lock_while_connecting_sends_command_and_stays_up(self):
         gate = asyncio.Event()
         orig = self.t.connect
 
@@ -127,7 +128,7 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         await self.link.pause()
         gate.set()
         await settle()
-        self.assertEqual(self.t.order, ["write:command", "disconnect"])
+        self.assertEqual(self.t.order, ["write:command"])
         self.assertEqual(self.link.status["link"], "paused")
         self.assertEqual(self.link.status["away_reason"], "asleep")
 
@@ -135,6 +136,19 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         await self.start()
         self.link.status["bye_reason"] = 1     # no command characteristic
         await self.link.pause()
+        self.assertEqual(self.link.status["away_reason"], "asleep")
+
+    async def test_acked_sleep_no_reconnect_while_paused_then_cleanup_on_resume(self):
+        await self.start()
+        self.t.has_command = True
+        calls = self.t.connect_calls
+        await self.link.pause()
+        self.sleep.tick()
+        await settle()
+        self.assertEqual(self.t.connect_calls, calls)
+        self.assertEqual(self.t.disconnect_calls, 0)
+        await self.link.resume()
+        self.assertEqual(self.t.disconnect_calls, 1)    # stale transport cleaned up
         self.assertEqual(self.link.status["away_reason"], "asleep")
 
     async def test_pause_without_command_char_only_disconnects(self):
