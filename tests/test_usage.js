@@ -3,7 +3,8 @@
 // Run from the repo:  gjs -m tests/test_usage.js
 
 import {
-    barFraction, formatAge, formatPercent, formatReset, formatUpdated, levelOf, parseLimits, parseTime,
+    barFraction, formatAge, formatPercent, formatReset, formatUpdated, levelOf, panelParts, parseLimits,
+    parseTime,
 } from '../claude-usage@localhost/usage.js';
 
 import {SAMPLE, equal, report} from './fixtures.js';
@@ -50,6 +51,17 @@ import {SAMPLE, equal, report} from './fixtures.js';
     equal(at(40, 'warning'), 'warning', 'API warning at 40%');
     equal(at(90), 'critical', '90% critical');
     equal(at(130), 'critical', 'over 100% critical');
+}
+
+// -- top bar numbers
+{
+    equal(panelParts(parseLimits(SAMPLE)),
+        [{text: '71%', level: 'normal'}, {text: '76%', level: 'warning'}],
+        'top bar: weekly, then Fable, each with its own level');
+    equal(panelParts(parseLimits({seven_day: SAMPLE.seven_day})), [{text: '71%', level: 'normal'}],
+        'top bar: no Fable number when the reply has none');
+    equal(panelParts(parseLimits({})), [{text: '–%', level: 'none'}],
+        'top bar: no data is a single dash');
 }
 
 // -- bars and text

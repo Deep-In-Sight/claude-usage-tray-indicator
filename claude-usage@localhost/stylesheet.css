@@ -1,4 +1,4 @@
-/* Top bar: [robot] [ring] 72% */
+/* Top bar: [robot] 72% · 31%   (weekly all models · Fable) */
 .claude-usage-panel {
     spacing: 6px;
 }
@@ -7,9 +7,12 @@
     icon-size: 18px;
 }
 
-.claude-usage-ring {
-    width: 16px;
-    height: 16px;
+.claude-usage-panel-percent.warning {
+    color: #f5c211;
+}
+
+.claude-usage-panel-percent.critical {
+    color: #f66151;
 }
 
 /* Popup card */

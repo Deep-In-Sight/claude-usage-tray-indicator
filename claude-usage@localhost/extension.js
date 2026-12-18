@@ -1,7 +1,7 @@
 // Claude Usage: weekly plan usage in the GNOME top bar.
 //
-// Top bar: the Claude Code robot, a ring gauge and the weekly (all models)
-// percentage, refreshed every 5 minutes. Click: a card with two bars, weekly
+// Top bar: the Claude Code robot, the weekly (all models) percentage and the
+// Fable one, refreshed every 5 minutes. Click: a card with two bars, weekly
 // usage for all models and for one model (Fable), each with its reset time,
 // and a Quit item. Opening the card queries fresh numbers straight away.
 //
@@ -33,7 +33,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    SIGN_IN_EXPIRED, barFraction, formatPercent, formatReset, formatUpdated, levelOf, parseLimits,
+    SIGN_IN_EXPIRED, barFraction, formatPercent, formatReset, formatUpdated, levelOf, panelParts,
+    parseLimits,
 } from './usage.js';
 import {
     FIGURE_SIZE, cardLayout, clawdBlock, pairFailNote, figureBody, figureShapes, frameLeds, linkDot,
@@ -53,14 +54,7 @@ const MIN_QUERY_GAP_MS = 10000;     // opening the card again this soon does not
 const STALE_AFTER_SECONDS = 900;    // flag the panel number once it is this old
 const BAR_WIDTH = 320;
 const DIM_OPACITY = 150;            // secondary text, works on light and dark themes
-
-// Ring colours on the top bar, by level.
-const RING_RGB = {
-    none: [0.60, 0.60, 0.60],
-    normal: [0.95, 0.95, 0.95],
-    warning: [0.96, 0.76, 0.07],
-    critical: [0.96, 0.38, 0.32],
-};
+const LEVELS = ['none', 'normal', 'warning', 'critical'];
 
 const HOME = GLib.get_home_dir();
 const ACCOUNTS_DIR = GLib.build_filenamev([HOME, '.claude', 'accounts']);
@@ -126,14 +120,14 @@ class UsageIndicator extends PanelMenu.Button {
         });
         iconBin.add_child(this._dot);
         box.add_child(iconBin);
-        this._ring = new St.DrawingArea({
-            style_class: 'claude-usage-ring',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._ring.connect('repaint', area => this._drawRing(area));
-        box.add_child(this._ring);
-        this._label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
-        box.add_child(this._label);
+        // Weekly (all models) · scoped model, then a mark once the numbers are old.
+        const panelLabel = params => new St.Label({y_align: Clutter.ActorAlign.CENTER, ...params});
+        this._label = panelLabel({style_class: 'claude-usage-panel-percent'});
+        this._separator = panelLabel({text: '·', opacity: DIM_OPACITY, visible: false});
+        this._scopedLabel = panelLabel({style_class: 'claude-usage-panel-percent', visible: false});
+        this._staleMark = panelLabel({text: '⚠', visible: false});
+        for (const label of [this._label, this._separator, this._scopedLabel, this._staleMark])
+            box.add_child(label);
         this.add_child(box);
 
         // -- popup card
@@ -773,24 +767,15 @@ class UsageIndicator extends PanelMenu.Button {
 
     // -- drawing
 
-    _drawRing(area) {
-        const cr = area.get_context();
-        const [width, height] = area.get_surface_size();
-        const {weekly} = this._limits;
-        const line = width * 0.19;
-        const radius = Math.min(width, height) / 2 - line / 2 - 0.5;
-        cr.setLineWidth(line);
-        cr.setSourceRGBA(1, 1, 1, 0.30);
-        cr.arc(width / 2, height / 2, radius, 0, 2 * Math.PI);
-        cr.stroke();
-        const fraction = barFraction(weekly.percent);
-        if (fraction > 0) {
-            cr.setSourceRGBA(...RING_RGB[levelOf(weekly)], 1);
-            const start = -Math.PI / 2;
-            cr.arc(width / 2, height / 2, radius, start, start + 2 * Math.PI * fraction);
-            cr.stroke();
-        }
-        cr.$dispose();
+    /** One top-bar number: its text, coloured yellow or red by level. */
+    _setPanelNumber(label, part) {
+        label.visible = Boolean(part);
+        if (!part)
+            return;
+        label.text = part.text;
+        for (const level of LEVELS)
+            label.remove_style_class_name(level);
+        label.add_style_class_name(part.level);
     }
 
     _render() {
@@ -798,9 +783,12 @@ class UsageIndicator extends PanelMenu.Button {
         const now = new Date();
         const stale = this._lastOk > 0 && now.getTime() / 1000 - this._lastOk > STALE_AFTER_SECONDS;
 
+        const [weeklyPart, scopedPart] = panelParts(this._limits);
+        this._setPanelNumber(this._label, weeklyPart);
+        this._setPanelNumber(this._scopedLabel, scopedPart);
+        this._separator.visible = Boolean(scopedPart);
         // An old number must not pass as live.
-        this._label.text = formatPercent(weekly.percent) + (stale ? ' ⚠' : '');
-        this._ring.queue_repaint();
+        this._staleMark.visible = stale;
 
         // Clawd connected: the header stays, the bars give way to the usage lines.
         const layout = cardLayout(this._clawdStatus, this._limits, now);

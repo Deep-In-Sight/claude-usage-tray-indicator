@@ -5,8 +5,8 @@ bar, so you don't have to keep opening the usage page on claude.ai.
 
 ![The indicator in the top bar with its card open](docs/screenshot.png)
 
-- **Top bar:** a ring gauge and your weekly usage across all models, as a
-  percentage.
+- **Top bar:** two percentages, your weekly usage across all models and then
+  for Fable (only the first if no Fable limit is reported).
 - **Click:** a card with two bars, weekly usage for all models and for Fable,
   each with its reset time.
 - It always shows the last numbers it fetched successfully. It refreshes every
@@ -63,10 +63,10 @@ What the display tells you:
 
 | You see | It means |
 | --- | --- |
-| Terracotta ring or bar | Normal. |
-| Yellow | 75% or more, or Anthropic flags the limit as being used up fast. |
-| Red | 90% or more. |
-| `⚠` next to the percentage | The number is more than 15 minutes old. |
+| Plain number, terracotta bar | Normal. |
+| Yellow number or bar | 75% or more, or Anthropic flags the limit as being used up fast. |
+| Red number or bar | 90% or more. |
+| `⚠` after the percentages | The numbers are more than 15 minutes old. |
 | A grey note at the bottom of the card | Why the latest query failed. The numbers above are the last good ones. |
 | `–%` and "no data" | Nothing has ever been fetched, usually because Claude Code is not signed in. |
 
@@ -136,7 +136,7 @@ sent just before Clawd leaves on purpose):
 - **The sign-in can expire.** Claude Code's token lasts about 8 hours and is
   renewed only when Claude Code runs. Until then the indicator keeps the last
   numbers and says "Sign-in expired".
-- **The second bar is Fable.** To watch another model's weekly limit, change
+- **The second number and bar are Fable.** To watch another model's weekly limit, change
   `SCOPED_MODEL` in `claude-usage@localhost/usage.js`.
 - Not tested on Wayland, with a light desktop theme, or with an account that
   signs in to Claude Code with an API key instead of a subscription.

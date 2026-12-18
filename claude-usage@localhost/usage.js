@@ -61,6 +61,15 @@ export function formatPercent(percent) {
     return percent === null ? '–%' : `${Math.round(percent)}%`;
 }
 
+/**
+ * The numbers on the top bar: weekly (all models), then the scoped model's
+ * when the reply carries one. `level` colours each number.
+ */
+export function panelParts({weekly, scoped}) {
+    const shown = scoped.percent === null ? [weekly] : [weekly, scoped];
+    return shown.map(limit => ({text: formatPercent(limit.percent), level: levelOf(limit)}));
+}
+
 /** Fraction of the bar to fill, 0..1. */
 export function barFraction(percent) {
     if (percent === null)
