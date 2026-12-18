@@ -6,6 +6,7 @@ Uses the Claude Code OAuth access token from ~/.claude/.credentials.json,
 exactly like the extension does. The token is never printed. Every run is one
 request against the endpoint's rate limit, so don't loop it.
 """
+import argparse
 import json
 import sys
 import time
@@ -24,11 +25,24 @@ def show_headers(headers) -> None:
             print(f"  {name}: {value}")
 
 
-def main() -> int:
+def read_token(token_file: str | None) -> str:
+    if token_file:
+        # e.g. a long-lived token from `claude setup-token`, one line
+        token = Path(token_file).expanduser().read_text().strip()
+        print(f"token from {token_file} ({len(token)} chars)")
+        return token
     oauth = json.loads(CREDS.read_text())["claudeAiOauth"]
-    print(f"token expires in {(oauth['expiresAt'] / 1000 - time.time()) / 60:.0f} min")
+    print(f"Claude Code login, expires in {(oauth['expiresAt'] / 1000 - time.time()) / 60:.0f} min")
+    return oauth["accessToken"]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--token-file",
+                        help="read the token from this file instead of Claude Code's login")
+    args = parser.parse_args()
     request = urllib.request.Request(URL, headers={
-        "Authorization": f"Bearer {oauth['accessToken']}",
+        "Authorization": f"Bearer {read_token(args.token_file)}",
         "anthropic-beta": "oauth-2025-04-20",
         "User-Agent": "claude-usage-indicator/2.0",
         "Accept": "application/json",
