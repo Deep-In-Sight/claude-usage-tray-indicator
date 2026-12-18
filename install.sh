@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install, update or remove the Claude Usage GNOME Shell extension for this user.
 #
-#   ./install.sh              copy the extension into ~/.local/share and enable it
+#   ./install.sh              copy the extension into ~/.local/share and enable it,
+#                             and claude-switch into ~/.local/bin
 #   ./install.sh --uninstall  disable it and remove it again
 #   ./install.sh --no-helper  extension only (skip the Clawd BLE helper)
 #
@@ -64,6 +65,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     [[ $no_helper -eq 1 ]] || uninstall_helper
     "$gnome_extensions" disable "$uuid" 2>/dev/null || true
     rm -rf "$ext_dir"
+    rm -f "$HOME/.local/bin/claude-switch"
     echo "Removed $uuid (it disappears from the top bar at the next shell restart if still shown)."
     exit 0
 fi
@@ -71,6 +73,8 @@ fi
 mkdir -p "$ext_dir"
 install -m 644 "$src_dir"/metadata.json "$src_dir"/extension.js "$src_dir"/usage.js "$src_dir"/clawd.js \
     "$src_dir"/stylesheet.css "$src_dir"/clawd.svg "$ext_dir/"
+# The account switcher behind the card's Account menu; also usable from a terminal.
+install -D -m 755 "$src_dir"/../claude-switch "$HOME/.local/bin/claude-switch"
 
 if "$gnome_extensions" enable "$uuid" 2>/dev/null; then
     echo "Installed and enabled $uuid."

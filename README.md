@@ -46,9 +46,18 @@ After that it starts by itself at every login.
 | --- | --- |
 | Turn it off | Click the indicator, then **Quit**. It stays off until you turn it on again. |
 | Turn it on | `gnome-extensions enable claude-usage@localhost`, or switch on "Claude Usage" in the Extensions app. |
-| Switch Claude login | Click the indicator, then **Account**. Needs the separate `~/.local/bin/claude-switch` script and logins it saved; the menu says so if there are none. |
+| Switch Claude login | Click the indicator, then **Account**. It lists the logins saved by `claude-switch` (see [Switching accounts](#switching-accounts)); the menu says so if there are none. |
 | Update | `git pull`, run `./install.sh`, restart GNOME Shell. |
 | Remove | `./install.sh --uninstall` |
+
+## Switching accounts
+
+`install.sh` also installs `claude-switch` into `~/.local/bin`. It saves each Claude login in `~/.claude/accounts/` and swaps between them by copying, so settings and transcripts stay shared. Set up each account once, with no Claude session running:
+
+1. `claude-switch <name>`, then start Claude Code and `/login` as that account.
+2. Repeat for the next account.
+
+After that, pick an account in the card's **Account** menu, or run `claude-switch <name>`. The indicator then fetches that account's usage. Claude Code sessions that are already running keep their old account, so close them before switching.
 
 What the display tells you:
 

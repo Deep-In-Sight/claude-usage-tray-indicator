@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# claude-switch <name>: save the current account, then load <name>
+set -euo pipefail
+[[ $# -eq 1 ]] || { echo "usage: claude-switch <name>"; exit 2; }
+d=~/.claude/accounts; mkdir -p "$d"; chmod 700 "$d"; to=$1
+cur=$(cat "$d/current" 2>/dev/null || echo "")
+if [[ -n $cur ]]; then
+  install -m 600 ~/.claude/.credentials.json "$d/$cur.credentials.json"
+  jq .oauthAccount ~/.claude.json > "$d/$cur.account.json"
+fi
+if [[ -f $d/$to.credentials.json ]]; then
+  install -m 600 "$d/$to.credentials.json" ~/.claude/.credentials.json
+  jq --slurpfile a "$d/$to.account.json" ".oauthAccount=\$a[0]" ~/.claude.json > ~/.claude.json.tmp \
+    && mv ~/.claude.json.tmp ~/.claude.json
+  echo "$to" > "$d/current"; echo "switched to $to"
+else
+  echo "$to" > "$d/current"; echo "no saved login for $to: run /login now; the next switch saves it"
+fi
